@@ -13,7 +13,8 @@
     "postinstall": "tsx scripts/pty.ts",
     "smoke": "npm run build && tsx scripts/smoke.ts",
     "test:upgrade": "npm run build && tsx scripts/upgrade.ts",
-    "test:live-upgrade": "tsx scripts/live-upgrade.ts"
+    "test:live-upgrade": "tsx scripts/live-upgrade.ts",
+    "package": "electron-vite build && electron-builder --mac --publish never"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
@@ -21,6 +22,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "^42.11.18",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
     "playwright": "^1.66.0",
     "prettier": "^3.10.3",
@@ -40,5 +42,42 @@
   },
   "engines": {
     "node": ">=22.23.0"
+  },
+  "build": {
+    "appId": "com.moltloop.app",
+    "productName": "Moltloop",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "**/node_modules/node-pty/**"
+    ],
+    "npmRebuild": false,
+    "mac": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "category": "public.app-category.developer-tools"
+    }
   }
 }
