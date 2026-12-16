@@ -36,6 +36,12 @@ test("prompt carries the draft, attachments and conversation", () => {
     /\[Person\] idea\n\[You\] question\?\n\[Person\] answer$/,
   );
   expect(prompt([{ role: "user", text: "x" }], "", [])).not.toContain("draft");
+  expect(
+    prompt([{ role: "user", text: "x" }], "", [], {
+      criteria: ["edited condition"],
+      checks: ["npm test"],
+    }),
+  ).toContain("Criteria:\n- edited condition\nChecks:\n- npm test");
 });
 test("parse reads structured output from the last result event", () => {
   const chunks = [
@@ -44,12 +50,20 @@ test("parse reads structured output from the last result event", () => {
       type: "result",
       subtype: "success",
       is_error: false,
-      structured_output: { reply: " 질문 ", goal: " 목표 ", ready: true },
+      structured_output: {
+        reply: " 질문 ",
+        goal: " 목표 ",
+        criteria: ["- 로그인 버튼이 보인다", " "],
+        checks: ["npm test", "bad\ncommand"],
+        ready: true,
+      },
     }),
   ];
   expect(parse(chunks, 0)).toEqual({
     reply: "질문",
     goal: "목표",
+    criteria: ["로그인 버튼이 보인다"],
+    checks: ["npm test"],
     ready: true,
   });
   const fallback = line({
@@ -57,7 +71,20 @@ test("parse reads structured output from the last result event", () => {
     subtype: "success",
     result: JSON.stringify({ reply: "r", goal: "g", ready: false }),
   });
-  expect(parse([fallback], 0)).toEqual({ reply: "r", goal: "g", ready: false });
+  expect(parse([fallback], 0)).toEqual({
+    reply: "r",
+    goal: "g",
+    criteria: [],
+    checks: [],
+    ready: false,
+  });
+  // Without any completion condition the goal is never ready.
+  const empty = line({
+    type: "result",
+    subtype: "success",
+    structured_output: { reply: "r", goal: "g", criteria: [], checks: [], ready: true },
+  });
+  expect(parse([empty], 0).ready).toBe(false);
 });
 test("parse rejects failures and malformed answers", () => {
   expect(() => parse([], 1)).toThrow("실행 실패");

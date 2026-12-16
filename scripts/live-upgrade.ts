@@ -45,6 +45,10 @@ try {
     .fill(
       "Connection test only. Never call tools, modify files or use external services. Reply only DONE: FIRST-SESSION.",
     );
+  await first
+    .locator(".contract textarea")
+    .first()
+    .fill("The reply is exactly DONE: FIRST-SESSION.");
   await first.getByText(/새 목표 시작/).click();
   await first
     .locator(".work nav")

@@ -130,6 +130,7 @@ type State = {
   suggest: boolean;
   count: number;
   goal: string;
+  contract?: { criteria: string[]; checks: string[] };
   history: string;
   installed: boolean;
   error: string;
@@ -165,6 +166,8 @@ function Workspace({ s }: { s: State }) {
     [tab, show] = useState(""),
     [chat, setChat] = useState<Turn[]>(s.draft?.chat ?? []),
     [answer, setAnswer] = useState(s.draft?.answer ?? ""),
+    [criteria, setCriteria] = useState(s.draft?.criteria ?? ""),
+    [checks, setChecks] = useState(s.draft?.checks ?? ""),
     [thinking, think] = useState(false),
     [copied, copy] = useState(false);
   const goalFiles = useFiles(s.draft?.goalFiles ?? [], report, enabled),
@@ -179,8 +182,26 @@ function Workspace({ s }: { s: State }) {
         promptFiles: promptFiles.list,
         chat,
         answer,
+        criteria,
+        checks,
       });
-  }, [goal, message, note, goalFiles.list, promptFiles.list, chat, answer]);
+  }, [
+    goal,
+    message,
+    note,
+    goalFiles.list,
+    promptFiles.list,
+    chat,
+    answer,
+    criteria,
+    checks,
+  ]);
+  const list = (text: string) =>
+    text
+      .split("\n")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const terms = () => ({ criteria: list(criteria), checks: list(checks) });
   const log = useRef<HTMLOListElement>(null);
   useEffect(() => {
     log.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
@@ -201,9 +222,12 @@ function Workspace({ s }: { s: State }) {
         history.map(({ role, text }) => ({ role, text })),
         chat.length ? goal : "",
         goalFiles.list,
+        chat.length ? terms() : { criteria: [], checks: [] },
       );
       setChat([...history, { role: "ai", text: r.reply, ready: r.ready }]);
       write(r.goal);
+      setCriteria(r.criteria.join("\n"));
+      setChecks(r.checks.join("\n"));
     } catch (e) {
       report(reason(e));
     } finally {
@@ -260,7 +284,16 @@ function Workspace({ s }: { s: State }) {
   const start = async (mode: string) => {
     if (pending) return;
     lock(true);
-    const ok = await act(mode, goal, mode === "start" ? goalFiles.list : []);
+    const ok = await invoke(
+      mode,
+      goal,
+      mode === "start" ? goalFiles.list : [],
+      s.scope,
+      mode === "start" ? terms() : undefined,
+    ).catch((e) => {
+      report(String(e));
+      return false;
+    });
     lock(false);
     if (!ok) return;
     if (mode === "start") {
@@ -268,6 +301,8 @@ function Workspace({ s }: { s: State }) {
       goalFiles.clear();
       setChat([]);
       setAnswer("");
+      setCriteria("");
+      setChecks("");
     }
   };
   async function send(now: boolean) {
@@ -478,7 +513,13 @@ function Workspace({ s }: { s: State }) {
               >
                 ＋ 첨부
               </button>
-              <span>Claude Code　·　자동 이어가기</span>
+              <span>
+                {!list(criteria).length
+                  ? "완료 조건을 정해야 시작합니다"
+                  : list(checks).length
+                    ? "검증 명령 통과 시 완료"
+                    : "검증 명령 없음 · Claude 보고로 완료"}
+              </span>
               {!chat.length && (
                 <button
                   title="Claude가 프로젝트를 살펴보고 질문하며 목표와 완료 조건을 함께 다듬습니다"
@@ -503,13 +544,44 @@ function Workspace({ s }: { s: State }) {
                   thinking ||
                   s.preview ||
                   !(goal.trim() || goalFiles.list.length) ||
+                  !list(criteria).length ||
                   !s.installed
+                }
+                title={
+                  list(criteria).length
+                    ? ""
+                    : "완료 조건을 하나 이상 정해야 시작할 수 있습니다"
                 }
                 onClick={() => start("start")}
               >
                 새 목표 시작　↗
               </button>
             </footer>
+          </div>
+          <div className="contract" aria-label="완료 조건과 검증 조건">
+            <label>
+              <span>
+                완료 조건 <small>한 줄에 하나 · 필수</small>
+              </span>
+              <textarea
+                placeholder="끝났다고 볼 결과를 적으세요 · AI와 구체화로 함께 정할 수 있습니다"
+                readOnly={pending || thinking}
+                value={criteria}
+                onChange={(e) => setCriteria(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>
+                검증 명령 <small>DONE 뒤 Moltloop가 실행 · 모두 통과해야 완료</small>
+              </span>
+              <textarea
+                placeholder="npm test"
+                spellCheck={false}
+                readOnly={pending || thinking}
+                value={checks}
+                onChange={(e) => setChecks(e.target.value)}
+              />
+            </label>
           </div>
           {(chat.length > 0 || thinking) && (
             <div className="refine" aria-label="목표 구체화 대화">
@@ -520,8 +592,8 @@ function Workspace({ s }: { s: State }) {
                     {t.text}
                     {t.ready && i === chat.length - 1 && (
                       <em>
-                        목표가 준비됐습니다 · 위 입력창의 목표를 확인하고 새
-                        목표 시작을 누르세요
+                        목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건,
+                        검증 명령을 확인하고 새 목표 시작을 누르세요
                       </em>
                     )}
                   </li>
@@ -577,6 +649,24 @@ function Workspace({ s }: { s: State }) {
           <strong>
             {s?.goal.split(" (Attached files, read each with your tools: ")[0]}
           </strong>
+          {!!(s?.contract?.criteria.length || s?.contract?.checks.length) && (
+            <details className="terms">
+              <summary>
+                완료 조건 {s.contract!.criteria.length} · 검증 명령{" "}
+                {s.contract!.checks.length}
+              </summary>
+              <ul>
+                {s.contract!.criteria.map((c, i) => (
+                  <li key={"c" + i}>{c}</li>
+                ))}
+                {s.contract!.checks.map((c, i) => (
+                  <li key={"k" + i}>
+                    <code>{c}</code>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           <button onClick={() => act("toggle")}>
             {s?.auto ? "자동 진행 켜짐" : "자동 진행 재개"} · {s?.count}/5
           </button>

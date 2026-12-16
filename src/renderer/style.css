@@ -353,3 +353,49 @@ main > section {
 .composer[data-refining] textarea {
   height: 220px;
 }
+.contract {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  background: white;
+  border: 1px solid #d8e3db;
+  border-radius: 18px;
+  padding: 14px 18px;
+  margin: 14px 0;
+}
+.contract label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 14px;
+}
+.contract label small {
+  font-weight: 500;
+  color: #6a8579;
+  letter-spacing: 0;
+}
+.contract textarea {
+  height: 96px;
+  font-size: 14px;
+  line-height: 1.5;
+  background: #f6f9f7;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+.contract label:last-child textarea {
+  font-family: Menlo, monospace;
+  font-size: 13px;
+}
+.terms {
+  font-size: 13px;
+  color: #42594f;
+}
+.terms summary {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.terms ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}

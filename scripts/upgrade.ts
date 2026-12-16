@@ -89,6 +89,7 @@ try {
   await p.locator("header button").first().click();
   await p.locator(".chips li").nth(1).waitFor();
   assert.equal(await p.locator("textarea").first().inputValue(), "keep draft");
+  await p.locator(".contract textarea").first().fill("upgrade criterion");
   await p.getByText(/새 목표 시작/).click();
   await p.getByText(/작업 차단/).waitFor();
   const pid = readFileSync(join(dir, "pids"), "utf8");
@@ -111,6 +112,7 @@ try {
   };
   await btn(p, "＋ 병렬 작업").click();
   await p.locator(".composer textarea").fill("other task");
+  await p.locator(".contract textarea").first().fill("other criterion");
   await p.getByText(/새 목표 시작/).click();
   await p.getByText(/작업 차단/).waitFor();
   // A key already queued in the old renderer must not reach the new tab.

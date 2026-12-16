@@ -3,7 +3,11 @@ let raw = "";
 for await (const chunk of process.stdin) raw += chunk;
 const e = JSON.parse(raw);
 const client = createConnection(process.argv[2]);
-client.setTimeout(4000, () => client.destroy());
+// Stop may run the agreed verification commands (Claude's own hook timeout
+// still applies); other events answer at once.
+client.setTimeout(e.hook_event_name === "Stop" ? 3_500_000 : 4000, () =>
+  client.destroy(),
+);
 client.on("error", () => {});
 client.on("connect", () =>
   client.write(

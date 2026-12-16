@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { binary } from "./claude";
-import type { Turn } from "../shared";
+import { contract, type Turn } from "../shared";
 // Goal refinement: a short back-and-forth with Claude before a goal starts.
 // Each call is stateless; the whole conversation and the current draft are
 // sent again, so the person can edit the draft between turns.
@@ -9,11 +9,19 @@ export const schema = {
   properties: {
     reply: { type: "string" },
     goal: { type: "string" },
+    criteria: { type: "array", items: { type: "string" } },
+    checks: { type: "array", items: { type: "string" } },
     ready: { type: "boolean" },
   },
-  required: ["reply", "goal", "ready"],
+  required: ["reply", "goal", "criteria", "checks", "ready"],
 };
-export type Refined = { reply: string; goal: string; ready: boolean };
+export type Refined = {
+  reply: string;
+  goal: string;
+  criteria: string[];
+  checks: string[];
+  ready: boolean;
+};
 const MAX_TURNS = 40;
 const MAX_TEXT = 8000;
 export function turns(raw: unknown): Turn[] {
@@ -31,15 +39,31 @@ export function turns(raw: unknown): Turn[] {
     .slice(-MAX_TURNS)
     .map((t) => ({ role: t.role, text: t.text.slice(0, MAX_TEXT) }));
 }
-export function prompt(conversation: Turn[], draft: string, paths: string[]) {
+export function prompt(
+  conversation: Turn[],
+  draft: string,
+  paths: string[],
+  terms: { criteria: string[]; checks: string[] } = {
+    criteria: [],
+    checks: [],
+  },
+) {
   return [
     "You help a person shape a rough idea into a clear goal for an autonomous Claude Code session that will run in the current folder.",
     "Look at the project with Read, Glob and Grep when it helps you ask better questions or name the right files. Do not change anything.",
     "Answer in the language the person writes in.",
     "Fill the fields:",
-    "- reply: a short conversational answer. React to what the person said, then ask at most three concrete questions about what is still unclear (scope, user-visible behaviour, constraints, how completion is verified). Give your recommended default for each question so the person can simply agree. No goal text here.",
-    "- goal: the complete goal as it stands now, self-contained, written for the coding agent: what to build or change, key constraints, and verifiable completion conditions. Keep every decision the person made. Plain text, concise.",
-    "- ready: true only when nothing important is unclear and the goal can start.",
+    "- reply: a short conversational answer. React to what the person said, then ask at most three concrete questions about what is still unclear (scope, user-visible behaviour, constraints, and above all when the work counts as finished and how that is verified). Give your recommended default for each question so the person can simply agree. Before the goal is ready, explicitly ask the person to confirm the completion conditions and verification commands. No goal text here.",
+    "- goal: the complete goal as it stands now, self-contained, written for the coding agent: what to build or change and key constraints. Keep every decision the person made. Plain text, concise. Do not repeat the criteria and checks here.",
+    "- criteria: the completion conditions, one observable outcome per item (behaviour a person or tool can see, files or results that must exist). Each must be checkable; no vague items like 'works well'.",
+    "- checks: verification commands Moltloop will run itself in this folder after the coding agent says DONE; DONE is accepted only if every command exits 0. Use the project's real scripts (read package.json, Makefile, pyproject and similar). Each item is one shell command line that finishes on its own within ten minutes, needs no input, changes nothing outside build output, and starts no long-running server or watcher. Put type checks and tests before builds. Leave empty only when no meaningful command exists, and say so in reply.",
+    "- ready: true only when nothing important is unclear and the person has agreed to the criteria and checks.",
+    terms.criteria.length || terms.checks.length
+      ? "Current conditions (the person may have edited them):\nCriteria:\n" +
+        terms.criteria.map((c) => "- " + c).join("\n") +
+        "\nChecks:\n" +
+        terms.checks.map((c) => "- " + c).join("\n")
+      : "",
     paths.length
       ? "Attached files, read each with your tools when relevant: " +
         JSON.stringify(paths)
@@ -84,7 +108,21 @@ export function parse(chunks: string[], code: number | null): Refined {
     !out.goal.trim()
   )
     throw Error("Claude 응답 형식이 올바르지 않습니다");
-  return { reply: out.reply.trim(), goal: out.goal.trim(), ready: !!out.ready };
+  const terms = contract({
+    criteria: Array.isArray(out.criteria) ? out.criteria.slice(0, 20) : [],
+    checks: Array.isArray(out.checks)
+      ? out.checks
+          .filter((c: unknown) => typeof c === "string" && !/[\x00-\x1f]/.test(c))
+          .slice(0, 10)
+      : [],
+  });
+  return {
+    reply: out.reply.trim(),
+    goal: out.goal.trim(),
+    ...terms,
+    // Not ready without at least one completion condition.
+    ready: !!out.ready && terms.criteria.length > 0,
+  };
 }
 export function refine(
   root: string,
@@ -92,6 +130,7 @@ export function refine(
   draft: string,
   paths: string[],
   signal: AbortSignal,
+  terms?: { criteria: string[]; checks: string[] },
 ) {
   return new Promise<Refined>((resolve, reject) => {
     if (!binary) return reject(Error("Claude Code 설치가 필요합니다"));
@@ -131,6 +170,6 @@ export function refine(
       }
     });
     child.stdin.on("error", () => {});
-    child.stdin.end(prompt(conversation, draft, paths));
+    child.stdin.end(prompt(conversation, draft, paths, terms));
   });
 }

@@ -27,7 +27,7 @@ if(process.argv.includes('--json-schema')){
  let input='';process.stdin.setEncoding('utf8').on('data',s=>input+=s).on('end',()=>{
   require('node:fs').writeFileSync('refine.txt',input)
   const turns=(input.match(/^\\[Person\\]/gm)||[]).length
-  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?',goal:turns>1?'smoke goal parallel refined':'draft goal',ready:turns>1}}))
+  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?',goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],ready:turns>1}}))
  })
  return
 }
@@ -86,6 +86,11 @@ try {
       [shot, spec],
     );
     await p.locator(".composer textarea").fill("smoke goal");
+    // A goal cannot start before its completion condition is set.
+    assert.ok(await p.getByRole("button", { name: /새 목표 시작/ }).isDisabled());
+    const terms = p.locator(".contract textarea");
+    await terms.nth(0).fill("smoke criterion");
+    await terms.nth(1).fill("test -f context.txt");
     await click("＋ 첨부");
     await p.locator(".chips li").nth(1).waitFor();
     // Paste a clipboard image that has no file path.
@@ -139,7 +144,10 @@ try {
     await p.screenshot({ path: join(dir, "home.png") });
     await click("새 목표");
     await view.getByText(/후속 지시/).waitFor();
+    await view.getByText("완료 조건 1 · 검증 명령 1").waitFor();
     const context = readFileSync(join(dir, "context.txt"), "utf8");
+    assert.ok(context.includes("- smoke criterion"), context);
+    assert.ok(context.includes("- test -f context.txt"), context);
     assert.ok(context.includes(JSON.stringify(shot).slice(1, -1)), context);
     assert.match(context, /paste-[0-9a-f]{16}\.png/);
     assert.ok(!context.includes("spec.md"));
@@ -164,7 +172,11 @@ try {
     await box.fill("draft goal edited");
     await p.getByPlaceholder(/답변하거나/).fill("yes");
     await p.getByPlaceholder(/답변하거나/).press("Enter");
-    await p.getByText("목표가 준비됐습니다").waitFor();
+    await p.getByText(/목표와 조건이 준비됐습니다/).waitFor();
+    assert.equal(
+      await p.locator(".contract textarea").nth(1).inputValue(),
+      "test -d .",
+    );
     const sent = readFileSync(join(second, "refine.txt"), "utf8");
     assert.match(sent, /may have edited it\):\ndraft goal edited/);
     assert.match(sent, /\[You\] question 1\?\n\[Person\] yes$/);
@@ -194,7 +206,7 @@ try {
     await p.getByRole("button", { name: "＋", exact: true }).click();
     await p.locator(".chips li").nth(1).waitFor();
     await click("즉시 전송");
-    await view.getByText(/검증 결과 검토.*추천 프롬프트 대기/).waitFor();
+    await view.getByText(/검증 결과 검토.*명령 통과.*추천 프롬프트 대기/).waitFor();
     // After a verified turn Moltloop places and submits Claude's suggestion.
     await p.waitForFunction(
       () => document.body.innerText.includes("추천 프롬프트 없음"),
