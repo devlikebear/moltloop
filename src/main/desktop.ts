@@ -96,7 +96,10 @@ export function open(host: Host, store: string) {
   );
   ipc.on("draft", (_, key, data) => host.draft(win, key, data));
   ipc.on("input", (_, s, key) => {
-    if (host.owns(win) && key === host.scope()) host.session.pty?.write(s);
+    if (host.owns(win) && key === host.scope()) {
+      host.session.typed(s);
+      host.session.pty?.write(s);
+    }
   });
   ipc.on("resize", (_, x, y, key) => {
     if (host.owns(win) && key === host.scope()) host.session.pty?.resize(x, y);
@@ -139,9 +142,16 @@ export function open(host: Host, store: string) {
         }
         if (
           host.locked() &&
-          !["lane", "stop", "copy", "clear", "send", "now", "toggle"].includes(
-            name,
-          )
+          ![
+            "lane",
+            "stop",
+            "copy",
+            "clear",
+            "send",
+            "now",
+            "toggle",
+            "suggest",
+          ].includes(name)
         )
           throw Error("버전 검증을 먼저 마무리하세요");
         const text = compose(raw, files(paths));
@@ -197,6 +207,7 @@ export function open(host: Host, store: string) {
             break;
           case "stop":
             session.auto = false;
+            session.cancel();
             session.pty?.kill();
             controller?.abort();
             break;
@@ -207,8 +218,12 @@ export function open(host: Host, store: string) {
                 false,
               );
               session.count = 0;
-            }
+            } else session.cancel();
             session.auto = !session.auto;
+            break;
+          case "suggest":
+            session.suggest = !session.suggest;
+            if (!session.suggest) session.cancel();
             break;
           case "now":
           case "send":

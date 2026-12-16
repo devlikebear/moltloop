@@ -121,6 +121,7 @@ type State = {
   status: string;
   active: boolean;
   auto: boolean;
+  suggest: boolean;
   count: number;
   goal: string;
   history: string;
@@ -460,6 +461,12 @@ function Workspace({ s }: { s: State }) {
           </strong>
           <button onClick={() => act("toggle")}>
             {s?.auto ? "자동 진행 켜짐" : "자동 진행 재개"} · {s?.count}/5
+          </button>
+          <button
+            title="검증을 마친 응답 뒤에 Claude Code가 추천한 다음 프롬프트를 자동으로 입력합니다. 터미널에 직접 입력하면 취소됩니다"
+            onClick={() => act("suggest")}
+          >
+            추천 자동 입력 {s?.suggest ? "켬" : "끔"}
           </button>
           <button onClick={() => act("stop")}>종료</button>
         </article>

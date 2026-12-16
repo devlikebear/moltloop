@@ -6,7 +6,7 @@ import { binary } from "./claude";
 import { Memory } from "./memory";
 import { compilePolicy } from "./replay";
 import { createHash } from "node:crypto";
-import { keys, next } from "./goal";
+import { automatic, keys, LIMIT, next, retryDelay } from "./goal";
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
@@ -17,6 +17,9 @@ export class Session {
     this.channel = old.channel;
     this.pty = old.pty;
     this.auto = old.auto;
+    this.suggest = old.suggest ?? true;
+    this.dirty = old.dirty ?? false;
+    this.interrupted = old.interrupted ?? false;
     this.count = old.count;
     this.status = old.status;
     this.waiting = old.waiting;
@@ -25,6 +28,12 @@ export class Session {
     this.reason = old.reason;
     this.failures = [...old.failures];
     this.decide = old.decide;
+    // Timers belong to the old manager. Re-arm the pending step here.
+    const pending = old.pending?.kind;
+    const failure = old.failure;
+    old.cancel?.();
+    if (pending === "offer") this.offer();
+    else if (pending === "retry" && failure) this.retry(failure);
   }
   connect() {
     this.channel.owner = this;
@@ -36,7 +45,129 @@ export class Session {
     this.failures = [];
   }
   pty?: IPty;
+  // The person's choice. Boundaries (DONE, BLOCKED, limit) no longer turn it
+  // off; they only end the current unattended run.
   auto = true;
+  // Submit Claude Code's own suggested next prompt after a verified turn.
+  suggest = true;
+  // Printable keys typed in the terminal since the last submitted prompt.
+  dirty = false;
+  // Esc or Ctrl+C typed during a turn: the person stopped it on purpose.
+  interrupted = false;
+  private pending?: {
+    kind: "offer" | "retry";
+    timer: ReturnType<typeof setTimeout>;
+  };
+  // Set while Moltloop itself types a prompt, so the next UserPromptSubmit is
+  // counted as an unattended step instead of a person's instruction.
+  private self = false;
+  private failure?: { error: string; attempt: number };
+  static offerDelay = 3000;
+  static offerTries = 6;
+  // Documented: Right arrow places the grey suggestion, Enter submits it.
+  // Both are no-ops on an empty input without a suggestion.
+  static acceptKeys = ["\x1b[C", "\r"];
+  cancel() {
+    if (this.pending) clearTimeout(this.pending.timer);
+    this.pending = undefined;
+    this.self = false;
+  }
+  // Keystrokes from the terminal view. Escape sequences (focus reports,
+  // terminal replies, arrows) are not typing, except a bare Esc.
+  typed(data: string) {
+    if (data === "\x1b" || data === "\x03") {
+      if (this.running) this.interrupted = true;
+      this.cancel();
+      this.failure = undefined;
+      return;
+    }
+    if (data.startsWith("\x1b")) return;
+    this.cancel();
+    if (!/^[\r\n]+$/.test(data)) this.dirty = true;
+  }
+  private live(term: IPty) {
+    return (
+      this.channel.owner === this &&
+      this.pty === term &&
+      !this.waiting &&
+      !this.running &&
+      !this.sending &&
+      !this.dirty &&
+      this.auto &&
+      this.count < LIMIT
+    );
+  }
+  private offer() {
+    this.cancel();
+    const term = this.pty;
+    if (!term || !this.suggest) return;
+    const attempt = (tries: number) => {
+      if (!this.live(term) || !this.suggest) return this.cancel();
+      if (tries >= Session.offerTries) {
+        this.cancel();
+        this.status = "추천 프롬프트 없음 · 입력 대기";
+        this.refresh();
+        return;
+      }
+      const [place, submit] = Session.acceptKeys;
+      this.self = true;
+      term.write(place);
+      this.pending = {
+        kind: "offer",
+        timer: setTimeout(() => {
+          if (!this.live(term)) return this.cancel();
+          term.write(submit);
+          this.pending = {
+            kind: "offer",
+            timer: setTimeout(() => attempt(tries + 1), Session.offerDelay),
+          };
+        }, 150),
+      };
+    };
+    this.pending = {
+      kind: "offer",
+      timer: setTimeout(() => attempt(0), Session.offerDelay),
+    };
+  }
+  // Type a continuation prompt after an API failure or a missed Stop event.
+  private retry(failure: { error: string; attempt: number }) {
+    this.cancel();
+    const term = this.pty;
+    const delay = retryDelay(failure.error, failure.attempt);
+    if (!term || delay === undefined || !this.auto || this.count >= LIMIT) {
+      this.failure = undefined;
+      return false;
+    }
+    this.failure = failure;
+    this.status =
+      "API 오류 (" +
+      failure.error +
+      ") · " +
+      Math.round(delay / 1000) +
+      "초 후 재시도 " +
+      (failure.attempt + 1) +
+      "/3";
+    this.pending = {
+      kind: "retry",
+      timer: setTimeout(() => {
+        this.pending = undefined;
+        if (!this.live(term)) return;
+        const [value, submit] = keys(
+          "Continue the current goal. The previous turn ended with an API error (" +
+            failure.error +
+            "). Check the actual state first.",
+          false,
+        );
+        this.self = true;
+        term.write(value);
+        setTimeout(() => {
+          if (this.live(term)) term.write(submit);
+          else this.cancel();
+        }, 120);
+      }, delay),
+    };
+    return true;
+  }
   count = 0;
   status = "준비";
   waiting = false;
@@ -55,6 +186,8 @@ export class Session {
     last?: string;
     notice?: string;
     tool?: string;
+    error?: string;
+    background?: number;
   }) {
     let response = {};
     switch (e.event) {
@@ -68,44 +201,82 @@ export class Session {
           },
         };
         break;
-      case "UserPromptSubmit":
+      case "UserPromptSubmit": {
+        const mine = this.self;
+        this.cancel();
         this.waiting = false;
         this.running = true;
+        this.interrupted = false;
+        this.dirty = false;
         this.reason = "";
         this.status = "작업 중";
+        if (mine) {
+          // Moltloop typed this prompt: one more unattended step.
+          this.count++;
+          this.status = "자동 진행 " + this.count + "/" + LIMIT;
+          this.memory.record("state", this.status);
+        } else if (!automatic(e.prompt)) {
+          // A person gave a new instruction: a fresh unattended budget.
+          this.count = 0;
+          this.failure = undefined;
+        }
         if (e.prompt) this.memory.record("instruction", e.prompt);
         break;
+      }
       case "PostToolUse":
         this.waiting = false;
+        this.failure = undefined;
         this.status = "완료 · " + e.tool;
         this.memory.record("tool", e.tool ?? "?");
         break;
       case "PermissionRequest":
+        this.cancel();
         this.waiting = true;
         this.status = "권한 확인 필요";
         break;
       case "Notification":
         if (e.notice === "permission_prompt") {
+          this.cancel();
           this.waiting = true;
           this.status = "권한 확인 필요";
+        } else if (e.notice === "idle_prompt" && this.running) {
+          // Claude has waited for input about a minute, but no Stop arrived:
+          // the turn was interrupted or the Stop hook was lost.
+          this.running = false;
+          this.waiting = false;
+          if (this.interrupted) {
+            this.interrupted = false;
+            this.status = "사용자 중단 · 입력 대기";
+          } else if (!this.retry({ error: "unknown", attempt: 0 }))
+            this.status = "응답 종료 · 입력 대기";
         }
         break;
-      case "StopFailure":
+      case "StopFailure": {
         this.running = false;
         this.waiting = false;
-        this.auto = false;
-        this.status = "중단 · 확인 필요";
+        const error = e.error || "unknown";
+        this.memory.record("state", "API 오류 · " + error);
+        const attempt =
+          this.failure?.error === error ? this.failure.attempt + 1 : 0;
+        if (!this.retry({ error, attempt }))
+          this.status = "중단 · 확인 필요 (" + error + ")";
         break;
+      }
       case "Stop": {
+        this.cancel();
         this.waiting = false;
         this.running = false;
+        this.interrupted = false;
+        this.failure = undefined;
         const last = e.last ?? "";
         if (last) this.memory.record("progress", last);
-        const action = next(last, this.auto, this.count);
-        if (action === "continue") {
+        const action = next(last, this.auto, this.count, e.background);
+        if (action === "background") {
+          this.status = "백그라운드 작업 대기";
+        } else if (action === "continue") {
           this.running = true;
           this.count++;
-          this.status = "후속 지시 " + this.count + "/5";
+          this.status = "후속 지시 " + this.count + "/" + LIMIT;
           this.failures.push(
             createHash("sha256").update(last.trim()).digest("hex"),
           );
@@ -115,7 +286,7 @@ export class Session {
               : "";
           const reason =
             strategy +
-            "Continue the remaining work for this goal: " +
+            "Continue the remaining work for this goal and the latest user instruction: " +
             this.memory.goal +
             "\n" +
             protocol;
@@ -123,7 +294,7 @@ export class Session {
           response = { decision: "block", reason };
         } else {
           this.status = {
-            paused: "일시 정지",
+            paused: this.auto ? "자동 진행 한도 · 입력 대기" : "일시 정지",
             blocked: "사용자 확인 필요",
             review: "검증 결과 검토",
           }[action];
@@ -131,8 +302,13 @@ export class Session {
             action === "blocked"
               ? (last.match(/^BLOCKED:[ \t]*(.+)$/m)?.[1] ?? "")
               : "";
-          this.auto = false;
           if (action !== "paused") this.onBoundary?.();
+          if (action === "review" && this.suggest && this.auto) {
+            if (this.count < LIMIT) {
+              this.status += " · 추천 프롬프트 대기";
+              this.offer();
+            } else this.status += " · 자동 진행 한도";
+          }
           this.memory.record("state", this.status);
         }
         break;
@@ -186,8 +362,12 @@ export class Session {
         [{ hooks: [{ type: "command", command, timeout: 6 }] }],
       ]),
     );
+    this.cancel();
     this.auto = true;
     this.count = 0;
+    this.dirty = false;
+    this.interrupted = false;
+    this.failure = undefined;
     this.status = "시작 중 · 터미널 확인";
     this.waiting = true;
     this.reason = "";
@@ -223,6 +403,7 @@ export class Session {
         cleanup();
         const owner = channel.owner;
         if (owner.pty !== term) return;
+        owner.cancel();
         owner.running = false;
         owner.waiting = false;
         owner.pty = undefined;
@@ -240,6 +421,7 @@ export class Session {
       throw Error("터미널에서 먼저 권한 요청을 확인하세요");
     const [value, submit] = keys(text, now);
     if (this.sending) throw Error("이전 입력을 전송 중입니다");
+    this.cancel();
     this.sending = true;
     try {
       term.write(value);
