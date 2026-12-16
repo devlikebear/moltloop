@@ -10,13 +10,26 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
-const { act, listen, resize, input, pick, paste, pathOf } = window.loop;
+import { matchBuild, type Draft } from "../shared";
+const { act: invoke, listen, resize, input, pick, paste, pathOf } = window.loop;
 const name = (p: string) => p.split("/").pop()!;
 const image = (p: string) => /\.(png|jpe?g|gif|webp|heic|svg)$/i.test(p);
 // Multiple attachments for one input: native picker, drag and drop, and
 // clipboard paste (pasted images are saved by the main process).
-function useFiles() {
-  const [list, set] = useState<string[]>([]);
+function useFiles(
+  initial: string[],
+  report: (s: string) => void,
+  enabled: boolean,
+) {
+  const [list, set] = useState<string[]>(initial);
+  const run = async (job: () => Promise<void>) => {
+    try {
+      if (!enabled) throw Error("첨부 연결을 확인하세요");
+      await job();
+    } catch (e) {
+      report(String(e));
+    }
+  };
   const [over, hover] = useState(false);
   const add = (paths: string[]) =>
     set((old) => [...new Set([...old, ...paths.filter(Boolean)])]);
@@ -32,7 +45,7 @@ function useFiles() {
     list,
     clear: () => set([]),
     remove: (p: string) => set((old) => old.filter((x) => x !== p)),
-    browse: async () => add(await pick()),
+    browse: () => run(async () => add(await pick())),
     zone: {
       "data-over": over || undefined,
       onDragOver: (e: DragEvent) => {
@@ -45,14 +58,14 @@ function useFiles() {
       onDrop: (e: DragEvent) => {
         e.preventDefault();
         hover(false);
-        take(Array.from(e.dataTransfer.files));
+        run(() => take(Array.from(e.dataTransfer.files)));
       },
     },
     onPaste: (e: ClipboardEvent) => {
       const items = Array.from(e.clipboardData.files);
       if (items.length) {
         e.preventDefault();
-        take(items);
+        run(() => take(items));
       }
     },
   };
@@ -77,7 +90,33 @@ function Chips({ files, disabled }: { files: Files; disabled?: boolean }) {
     </ul>
   );
 }
+type Lane = {
+  id: number;
+  root: string;
+  status: string;
+  active: boolean;
+  attention: boolean;
+  current: boolean;
+};
 type State = {
+  lanes: Lane[];
+  changed: string[];
+  autoCheck: boolean;
+  build: string;
+  preview: boolean;
+  updatable: boolean;
+  scope: string;
+  draft?: Draft;
+  epoch: number;
+  replay?: string;
+  phase: string;
+  target: string;
+  label: string;
+  failure: string;
+  rollback: boolean;
+  safe: boolean;
+  verified: boolean;
+  reason: string;
   root: string;
   status: string;
   active: boolean;
@@ -95,13 +134,44 @@ type State = {
 };
 function App() {
   const [s, set] = useState<State>();
-  const [goal, write] = useState(""),
-    [message, msg] = useState(""),
-    [note, save] = useState(""),
+  useEffect(() => {
+    const off = listen("state", set);
+    invoke("init");
+    return off;
+  }, []);
+  return s ? <Workspace key={s.scope + "-" + s.epoch} s={s} /> : null;
+}
+function Workspace({ s }: { s: State }) {
+  const [problem, report] = useState("");
+  const [pending, lock] = useState(false);
+  const enabled =
+    matchBuild(s.build, window.loop.build, __BUILD_ID__) &&
+    [pick, paste, pathOf].every((fn) => typeof fn === "function");
+  const act = (name: string, text?: string, files?: string[]) =>
+    invoke(name, text, files, s.scope).catch((e) => {
+      report(String(e));
+      return false;
+    });
+  const [goal, write] = useState(s.draft?.goal ?? ""),
+    [message, msg] = useState(s.draft?.message ?? ""),
+    [note, save] = useState(s.draft?.note ?? ""),
     [tab, show] = useState(""),
     [copied, copy] = useState(false);
-  const goalFiles = useFiles(),
-    promptFiles = useFiles();
+  const goalFiles = useFiles(s.draft?.goalFiles ?? [], report, enabled),
+    promptFiles = useFiles(s.draft?.promptFiles ?? [], report, enabled);
+  useEffect(() => {
+    if (!s.preview)
+      window.loop.draft?.(s.scope, {
+        goal,
+        message,
+        note,
+        goalFiles: goalFiles.list,
+        promptFiles: promptFiles.list,
+      });
+  }, [goal, message, note, goalFiles.list, promptFiles.list]);
+  useEffect(() => {
+    act("ready", enabled ? __BUILD_ID__ : "invalid");
+  }, [s.preview]);
   const div = useRef<HTMLDivElement>(null),
     term = useRef<Terminal>(null),
     fit = useRef<FitAddon>(null);
@@ -116,36 +186,54 @@ function App() {
     const f = new FitAddon();
     t.loadAddon(f);
     t.open(div.current!);
-    t.onData(input);
-    t.onResize(({ cols, rows }) => resize(cols, rows));
+    let restoring = !!s.replay;
+    t.onData((value) => {
+      if (!restoring && !s.preview) input(value, s.scope);
+    });
+    t.onResize(({ cols, rows }) => resize(cols, rows, s.scope));
     term.current = t;
     fit.current = f;
-    new ResizeObserver(() => {
+    const observer = new ResizeObserver(() => {
       if (div.current?.offsetWidth) f.fit();
-    }).observe(div.current!);
-    listen("output", (data) => t.write(data));
-    listen("state", set);
-    act("init");
+    });
+    observer.observe(div.current!);
+    if (s.replay)
+      t.write(s.replay, () => {
+        restoring = false;
+      });
+    const off = listen("output", (data) => t.write(data));
+    return () => {
+      off();
+      observer.disconnect();
+      t.dispose();
+    };
   }, []);
   useEffect(() => {
     if (s?.active) {
       fit.current?.fit();
       const t = term.current!;
-      resize(t.cols, t.rows);
+      resize(t.cols, t.rows, s.scope);
       t.focus();
     }
   }, [s?.active]);
-  const start = (mode: string) => {
-    term.current?.reset();
-    act(mode, goal, mode === "start" ? goalFiles.list : []);
+  const start = async (mode: string) => {
+    if (pending) return;
+    lock(true);
+    const ok = await act(mode, goal, mode === "start" ? goalFiles.list : []);
+    lock(false);
+    if (!ok) return;
     if (mode === "start") {
       write("");
       goalFiles.clear();
     }
   };
-  function send(now: boolean) {
+  async function send(now: boolean) {
+    if (pending) return;
     if (message.trim() || promptFiles.list.length) {
-      act(now ? "now" : "send", message, promptFiles.list);
+      lock(true);
+      const ok = await act(now ? "now" : "send", message, promptFiles.list);
+      lock(false);
+      if (!ok) return;
       msg("");
       promptFiles.clear();
     }
@@ -167,11 +255,134 @@ function App() {
         <span className="spacer" />
         {s?.home && (
           <button onClick={() => toggle("demo")}>
-            자가 개선 {s.diff ? "●" : ""}
+            정책 실험 {s.diff ? "●" : ""}
           </button>
         )}
         <button onClick={() => toggle("memory")}>기억 보기</button>
       </header>
+      <nav className="lanes" aria-label="병렬 작업">
+        {s.lanes.map((l) => (
+          <span
+            key={l.id}
+            className="lane"
+            data-current={l.current || undefined}
+            data-active={l.active || undefined}
+            data-attention={l.attention || undefined}
+          >
+            <button
+              title={l.root + " · " + l.status}
+              aria-pressed={l.current}
+              onClick={() => act("lane", String(l.id))}
+            >
+              <i>●</i> {name(l.root)} <small>{l.status}</small>
+            </button>
+            {!l.active && s.lanes.length > 1 && (
+              <button
+                aria-label={name(l.root) + " 작업 창 닫기"}
+                onClick={() => act("lane-close", String(l.id))}
+              >
+                ×
+              </button>
+            )}
+          </span>
+        ))}
+        <button
+          title="다른 폴더에서 Claude Code를 동시에 실행합니다"
+          disabled={s.preview}
+          onClick={() => act("lane-new")}
+        >
+          ＋ 병렬 작업
+        </button>
+      </nav>
+      <div className="versions">
+        <small>
+          빌드 {s.build?.slice(0, 8) ?? "이전 버전"}{" "}
+          {s.preview ? " · 미리보기" : ""}
+        </small>
+        {s.updatable && (
+          <>
+            <span>{s.label}</span>
+            {s.preview ? (
+              <>
+                <button onClick={() => act("reject")}>후보 폐기</button>
+                <button
+                  className="primary"
+                  disabled={!s.safe}
+                  onClick={() => act("activate")}
+                >
+                  적용 후 이어가기
+                </button>
+              </>
+            ) : (
+              <>
+                {s.phase === "checking" ? (
+                  <button onClick={() => act("cancel")}>검증 취소</button>
+                ) : s.phase === "preview" ? (
+                  <>
+                    <button onClick={() => act("reject")}>후보 폐기</button>
+                    <button
+                      className="primary"
+                      disabled={!s.safe}
+                      onClick={() => act("activate")}
+                    >
+                      적용 후 이어가기
+                    </button>
+                  </>
+                ) : (
+                  s.phase !== "applying" && (
+                    <>
+                      {s.rollback && (
+                        <button
+                          disabled={!s.safe}
+                          onClick={() => act("rollback")}
+                        >
+                          이전 버전 복구
+                        </button>
+                      )}
+                      {s.phase === "applied" && !s.verified && (
+                        <button onClick={() => act("confirm")}>
+                          동작 확인 완료
+                        </button>
+                      )}
+                      <button
+                        title="작업 응답 후 변경이 있으면 별도 사본에서 검사합니다"
+                        onClick={() => act("watch")}
+                      >
+                        자동 검증 {s.autoCheck ? "켬" : "끔"}
+                      </button>
+                      <button onClick={() => act("check")}>새 버전 검증</button>
+                    </>
+                  )
+                )}
+              </>
+            )}
+          </>
+        )}
+      </div>
+      {s.phase === "preview" && (
+        <details className="changes">
+          <summary>
+            변경 파일 {s.changed.length}개 · 후보 {s.target.slice(0, 8)}
+          </summary>
+          <pre>{s.changed.join("\n")}</pre>
+        </details>
+      )}
+      {s.phase === "preview" && !s.safe && (
+        <aside>실행 또는 권한 확인이 끝나면 전환할 수 있습니다.</aside>
+      )}
+      {!enabled && (
+        <aside>
+          앱 버전이 일치하지 않아 첨부를 중지했습니다. 새 버전을 검증하세요.
+        </aside>
+      )}
+      {s.failure && <aside>{s.failure}</aside>}
+      {s.reason && s.active && <aside>작업 차단 · {s.reason}</aside>}
+      {problem && (
+        <aside>
+          {problem}
+          <button onClick={() => report("")}>닫기</button>
+        </aside>
+      )}
       {s?.error && (
         <aside>
           {s.error} <button onClick={() => act("clear")}>닫기</button>
@@ -187,7 +398,13 @@ function App() {
           </h1>
           {s.goal && (
             <article>
-              <b>{s.goal}</b>
+              <b>
+                {
+                  s.goal.split(
+                    " (Attached files, read each with your tools: ",
+                  )[0]
+                }
+              </b>
               <button
                 className="primary"
                 disabled={s.busy}
@@ -200,13 +417,18 @@ function App() {
           <div className="composer" {...goalFiles.zone}>
             <textarea
               placeholder="목표와 완료 조건을 입력하세요 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
+              readOnly={pending}
               value={goal}
               onChange={(e) => write(e.target.value)}
               onPaste={goalFiles.onPaste}
             />
-            <Chips files={goalFiles} />
+            <Chips disabled={pending} files={goalFiles} />
             <footer>
-              <button onClick={goalFiles.browse} title="이미지 또는 파일 첨부">
+              <button
+                disabled={!enabled || pending}
+                onClick={goalFiles.browse}
+                title="이미지 또는 파일 첨부"
+              >
                 ＋ 첨부
               </button>
               <span>Claude Code　·　자동 이어가기</span>
@@ -214,6 +436,8 @@ function App() {
                 className="primary"
                 disabled={
                   s.busy ||
+                  pending ||
+                  s.preview ||
                   !(goal.trim() || goalFiles.list.length) ||
                   !s.installed
                 }
@@ -231,7 +455,9 @@ function App() {
       )}
       <div className="work" hidden={!s?.active}>
         <article>
-          <strong>{s?.goal}</strong>
+          <strong>
+            {s?.goal.split(" (Attached files, read each with your tools: ")[0]}
+          </strong>
           <button onClick={() => act("toggle")}>
             {s?.auto ? "자동 진행 켜짐" : "자동 진행 재개"} · {s?.count}/5
           </button>
@@ -259,12 +485,17 @@ function App() {
           ))}
         </nav>
         <div className="terminal" ref={div} />
-        <Chips files={promptFiles} />
+        <Chips disabled={pending} files={promptFiles} />
         <footer {...promptFiles.zone}>
-          <button onClick={promptFiles.browse} title="이미지 또는 파일 첨부">
+          <button
+            disabled={!enabled || pending}
+            onClick={promptFiles.browse}
+            title="이미지 또는 파일 첨부"
+          >
             ＋
           </button>
           <input
+            readOnly={pending}
             value={message}
             placeholder="추가 지시 또는 /명령어"
             onChange={(e) => msg(e.target.value)}
@@ -274,8 +505,14 @@ function App() {
                 send(e.metaKey);
             }}
           />
-          <button onClick={() => send(false)}>대기열</button>
-          <button className="primary" onClick={() => send(true)}>
+          <button disabled={pending || s.preview} onClick={() => send(false)}>
+            대기열
+          </button>
+          <button
+            disabled={pending || s.preview}
+            className="primary"
+            onClick={() => send(true)}
+          >
             즉시 전송　⌘↵
           </button>
         </footer>

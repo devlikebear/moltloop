@@ -6,6 +6,7 @@ import {
   mkdirSync,
   cpSync,
   symlinkSync,
+  existsSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
@@ -61,6 +62,8 @@ try {
   p.on("console", (m) => console.log(m.text().slice(0, 200)));
   p.on("pageerror", (e) => console.log(e.message));
   p.setDefaultTimeout(live ? 90000 : 8000);
+  // Lane tabs repeat each session's status; assert against the shown lane.
+  const view = p.locator("main > :not(.lanes)");
   const click = (s: string) =>
     p.getByRole("button", { name: s }).first().click();
   if (!live) {
@@ -110,7 +113,8 @@ try {
     await picker.asElement()!.setInputFiles([dropped, shot]);
     await p.locator(".composer").evaluate((zone, el) => {
       const data = new DataTransfer();
-      for (const f of Array.from((el as HTMLInputElement).files!)) data.items.add(f);
+      for (const f of Array.from((el as HTMLInputElement).files!))
+        data.items.add(f);
       for (const type of ["dragover", "drop"])
         zone.dispatchEvent(
           new DragEvent(type, {
@@ -126,22 +130,64 @@ try {
     await p.getByRole("button", { name: "dropped.txt 첨부 삭제" }).click();
     await p.screenshot({ path: join(dir, "home.png") });
     await click("새 목표");
-    await p.getByText(/후속 지시/).waitFor();
+    await view.getByText(/후속 지시/).waitFor();
     const context = readFileSync(join(dir, "context.txt"), "utf8");
     assert.ok(context.includes(JSON.stringify(shot).slice(1, -1)), context);
     assert.match(context, /paste-[0-9a-f]{16}\.png/);
     assert.ok(!context.includes("spec.md"));
+    // Parallel lane: a second folder runs its own session while the first
+    // keeps running in the background.
+    const second = join(dir, "second");
+    mkdirSync(second);
+    await instance.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialogSync = (() => [path]) as any;
+    }, second);
+    await click("＋ 병렬 작업");
+    await p.locator(".composer textarea").fill("smoke goal parallel");
+    await click("새 목표");
+    await view.getByText(/후속 지시/).waitFor();
+    assert.equal(await p.locator(".lane[data-active]").count(), 2);
+    assert.match(
+      readFileSync(join(second, "context.txt"), "utf8"),
+      /smoke goal parallel/,
+    );
+    await p.screenshot({ path: join(dir, "parallel.png") });
+    await p
+      .locator(".lane button[aria-pressed]", { hasText: "molt-smoke" })
+      .click();
+    await p.locator(".lane[data-current]", { hasText: "molt-smoke" }).waitFor();
+    await view.getByText(/후속 지시/).waitFor();
+    await instance.evaluate(
+      ({ dialog }, list) => {
+        dialog.showOpenDialogSync = (() => list) as any;
+      },
+      [shot, spec],
+    );
     await p.getByPlaceholder(/추가 지시/).fill("check");
     await p.getByRole("button", { name: "＋", exact: true }).click();
     await p.locator(".chips li").nth(1).waitFor();
     await click("즉시 전송");
-    await p.getByText(/검증 결과 검토/).waitFor();
+    await view.getByText(/검증 결과 검토/).waitFor();
     const typed = readFileSync(join(dir, "typed.txt"), "utf8");
     assert.ok(typed.includes("check (Attached files"), typed);
     assert.ok(typed.includes(JSON.stringify([shot, spec])), typed);
     assert.equal(await p.locator(".chips li").count(), 0);
+    assert.ok(!existsSync(join(second, "typed.txt")));
+    assert.equal(await p.locator(".lane[data-active]").count(), 2);
+    // Stop and close the parallel lane so the policy experiment can run.
+    await p
+      .locator(".lane button[aria-pressed]", { hasText: "second" })
+      .click();
+    await p.locator(".lane[data-current]", { hasText: "second" }).waitFor();
     await click("종료");
-    await p.getByText(/이전 작업/).waitFor();
+    await view.getByText(/이전 작업/).waitFor();
+    await click("second 작업 창 닫기");
+    await p
+      .locator(".lane", { hasText: "second" })
+      .waitFor({ state: "detached" });
+    assert.equal(await p.locator(".lane").count(), 1);
+    await click("종료");
+    await view.getByText(/이전 작업/).waitFor();
     await click("기억 보기");
     await p
       .locator("pre")
@@ -152,24 +198,24 @@ try {
     await click("닫기");
     await p.reload();
     await click("이어서 실행");
-    await p.getByText(/후속 지시/).waitFor();
+    await view.getByText(/후속 지시/).waitFor();
     await click("종료");
-    await p.getByText(/이전 작업/).waitFor();
+    await view.getByText(/이전 작업/).waitFor();
   }
-  await click("자가 개선");
+  await click("정책 실험");
   await click("Claude로 개선");
   await click("로컬에 적용");
-  await p.getByText(/적용 완료/).waitFor();
+  await view.getByText(/적용 완료/).waitFor();
   assert.match(
     readFileSync(join(dir, "src/policy/retry.ts"), "utf8"),
     /replan/,
   );
   await p.reload();
-  await click("자가 개선");
+  await click("정책 실험");
   await click("검증만 실행");
   await p.getByText("4/4", { exact: true }).waitFor();
   await click("되돌리기");
-  await p.getByText(/복원 완료/).waitFor();
+  await view.getByText(/복원 완료/).waitFor();
   assert.equal(
     readFileSync(join(dir, "src/policy/retry.ts"), "utf8"),
     readFileSync("fixtures/initial.txt", "utf8"),

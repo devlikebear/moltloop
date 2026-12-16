@@ -11,6 +11,24 @@ const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
 export class Session {
+  // PTY and hook listeners survive a manager swap. Only the recipient changes.
+  private channel: { owner: Session } = { owner: this };
+  adopt(old: Session) {
+    this.channel = old.channel;
+    this.pty = old.pty;
+    this.auto = old.auto;
+    this.count = old.count;
+    this.status = old.status;
+    this.waiting = old.waiting;
+    this.running = old.running;
+    this.sending = false;
+    this.reason = old.reason;
+    this.failures = [...old.failures];
+    this.decide = old.decide;
+  }
+  connect() {
+    this.channel.owner = this;
+  }
   private failures: string[] = [];
   private decide?: (history: string[]) => string;
   async loadPolicy(source: string) {
@@ -22,6 +40,10 @@ export class Session {
   count = 0;
   status = "준비";
   waiting = false;
+  running = false;
+  sending = false;
+  reason = "";
+  onBoundary?: () => void;
   constructor(
     public memory: Memory,
     private refresh: () => void,
@@ -48,6 +70,8 @@ export class Session {
         break;
       case "UserPromptSubmit":
         this.waiting = false;
+        this.running = true;
+        this.reason = "";
         this.status = "작업 중";
         if (e.prompt) this.memory.record("instruction", e.prompt);
         break;
@@ -67,14 +91,19 @@ export class Session {
         }
         break;
       case "StopFailure":
+        this.running = false;
+        this.waiting = false;
         this.auto = false;
         this.status = "중단 · 확인 필요";
         break;
       case "Stop": {
+        this.waiting = false;
+        this.running = false;
         const last = e.last ?? "";
         if (last) this.memory.record("progress", last);
         const action = next(last, this.auto, this.count);
         if (action === "continue") {
+          this.running = true;
           this.count++;
           this.status = "후속 지시 " + this.count + "/5";
           this.failures.push(
@@ -98,7 +127,12 @@ export class Session {
             blocked: "사용자 확인 필요",
             review: "검증 결과 검토",
           }[action];
+          this.reason =
+            action === "blocked"
+              ? (last.match(/^BLOCKED:[ \t]*(.+)$/m)?.[1] ?? "")
+              : "";
           this.auto = false;
+          if (action !== "paused") this.onBoundary?.();
           this.memory.record("state", this.status);
         }
         break;
@@ -112,6 +146,7 @@ export class Session {
       throw Error("Claude 설치 또는 실행 상태를 확인하세요");
     const dir = mkdtempSync("/tmp/molt-"),
       path = join(dir, "events");
+    const channel = this.channel;
     const server = createServer((socket) => {
       let data = "";
       socket.on("error", () => {});
@@ -119,7 +154,7 @@ export class Session {
         data += part;
         if (data.endsWith("\n")) {
           try {
-            socket.end(JSON.stringify(this.hook(JSON.parse(data))));
+            socket.end(JSON.stringify(channel.owner.hook(JSON.parse(data))));
           } catch {
             socket.end("{}");
           }
@@ -155,6 +190,8 @@ export class Session {
     this.count = 0;
     this.status = "시작 중 · 터미널 확인";
     this.waiting = true;
+    this.reason = "";
+    this.running = false;
     const cleanup = () =>
       server.close(() => {
         try {
@@ -181,26 +218,38 @@ export class Session {
         },
       );
       this.pty = term;
-      term.onData(this.output);
+      term.onData((data) => channel.owner.output(data));
       term.onExit(() => {
         cleanup();
-        this.pty = undefined;
-        this.status = "세션 종료 · 이어가기 가능";
-        this.refresh();
+        const owner = channel.owner;
+        if (owner.pty !== term) return;
+        owner.running = false;
+        owner.waiting = false;
+        owner.pty = undefined;
+        owner.status = "세션 종료 · 이어가기 가능";
+        owner.refresh();
       });
     } catch (err) {
       cleanup();
       throw err;
     }
   }
-  send(text: string, now: boolean) {
+  async send(text: string, now: boolean) {
     const term = this.pty;
     if (!term || this.waiting)
       throw Error("터미널에서 먼저 권한 요청을 확인하세요");
     const [value, submit] = keys(text, now);
-    term.write(value);
-    setTimeout(() => {
-      if (this.pty === term && !this.waiting) term.write(submit);
-    }, 120);
+    if (this.sending) throw Error("이전 입력을 전송 중입니다");
+    this.sending = true;
+    try {
+      term.write(value);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (this.channel.owner !== this || this.pty !== term || this.waiting)
+        throw Error("전송을 확인할 수 없습니다. 터미널을 확인하세요");
+      term.write(submit);
+    } finally {
+      this.sending = false;
+      this.refresh();
+    }
   }
 }
