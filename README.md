@@ -43,6 +43,16 @@ npm run dev
 
 실행 관리자와 세션 로직, 탭, 화면, preload, 창별 메인 코드를 한 버전으로 교체합니다. 기존 PTY와 훅 연결은 유지하고, 새 관리자가 각 탭의 입력과 상태를 인계받습니다. 검증 중에는 원래 창에서 다른 탭으로 전환해 권한 요청을 처리할 수 있습니다. 모든 탭의 작업과 전송이 멈추고 권한 요청을 처리해야 적용할 수 있습니다. 시작 모듈(bootstrap.ts), 외부 훅 스크립트, 빌드 설정과 의존성 변경은 전체 재실행이 필요합니다. 관리자 간 인계 규약이 맞지 않으면 전환을 거부합니다. 전체 앱을 닫으면 PTY도 종료됩니다. 이후 이어서 실행은 저장된 기억을 새 세션에 전달합니다. 검증 이력과 전환 시점 기록은 userData의 `loop-*.events.jsonl`과 `loop-*.checkpoint.json`에 저장됩니다. [도그푸딩 기록](docs/plans/self-update-dogfood.md)
 
+## macOS 앱 패키징
+
+```bash
+npm run package
+```
+
+빌드한 뒤 electron-builder로 `release/mac-arm64/Moltloop.app`과 `release/Moltloop-0.1.0-arm64.dmg`를 만듭니다. Apple Silicon 전용이고, 임시 서명(`identity: "-"`)만 하며 공증하지 않습니다. 그래서 다른 Mac에서 처음 열 때는 Gatekeeper 경고가 뜹니다. 설치하려면 실행 중인 Moltloop을 종료하고 `Moltloop.app`을 `/Applications`에 복사합니다. 앱을 닫으면 실행 중인 Claude 터미널도 종료되니, 작업이 없을 때 교체하세요.
+
+아이콘은 `build/icon.png`와 `build/icon.icns`입니다. `GEMINI_API_KEY=... npx tsx scripts/icon.ts`로 Gemini 이미지 모델에서 새로 만들 수 있습니다. 개발 실행(`npm run dev`)에서도 Dock에 이 아이콘이 보입니다.
+
 ## 로컬 검증
 
 ```sh
