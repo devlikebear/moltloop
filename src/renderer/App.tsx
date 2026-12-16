@@ -457,7 +457,11 @@ function Workspace({ s }: { s: State }) {
               </button>
             </article>
           )}
-          <div className="composer" {...goalFiles.zone}>
+          <div
+            className="composer"
+            data-refining={chat.length > 0 || undefined}
+            {...goalFiles.zone}
+          >
             <textarea
               placeholder="목표와 완료 조건을 입력하세요 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
               readOnly={pending || thinking}

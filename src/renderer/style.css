@@ -346,3 +346,10 @@ main > section {
   min-height: 0;
   overflow-y: auto;
 }
+.refine li[data-role="user"] small {
+  color: #cfe7dc;
+  opacity: 1;
+}
+.composer[data-refining] textarea {
+  height: 220px;
+}
