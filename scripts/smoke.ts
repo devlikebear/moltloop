@@ -74,6 +74,32 @@ try {
   const view = p.locator("main > :not(.lanes)");
   const click = (s: string) =>
     p.getByRole("button", { name: s }).first().click();
+  // The stage indicator marks exactly one current stage, and each stage
+  // screen offers exactly one primary action.
+  const stage = async (label: string) => {
+    await p
+      .locator('.steps li[aria-current="step"]', { hasText: label })
+      .waitFor();
+    assert.equal(await p.locator('.steps li[aria-current="step"]').count(), 1);
+    const scope = label === "실행 중" ? ".work" : "main > section";
+    assert.equal(await p.locator(scope + " .primary").count(), 1, label);
+  };
+  // The goal box and its start button, and the reply box while refining,
+  // stay inside the window however long the terms and conversation get.
+  const inView = async () => {
+    const height = await p.evaluate(() => window.innerHeight);
+    for (const el of [
+      p.locator(".composer textarea"),
+      p.getByRole("button", { name: /새 목표 시작/ }),
+      p.getByPlaceholder(/답변하거나/),
+    ]) {
+      const box = (await el.boundingBox())!;
+      assert.ok(
+        box.y >= 0 && box.y + box.height <= height,
+        String(el) + " " + JSON.stringify(box),
+      );
+    }
+  };
   if (!live) {
     const shot = join(dir, "shot one.png"),
       spec = join(dir, "spec.md");
@@ -85,12 +111,35 @@ try {
       },
       [shot, spec],
     );
+    await stage("목표 입력");
+    // Shift+Enter breaks the line; it does not send.
+    await p.locator(".composer textarea").fill("smoke");
+    await p.locator(".composer textarea").press("Shift+Enter");
+    assert.equal(await p.locator(".composer textarea").inputValue(), "smoke\n");
     await p.locator(".composer textarea").fill("smoke goal");
     // A goal cannot start before its completion condition is set.
-    assert.ok(await p.getByRole("button", { name: /새 목표 시작/ }).isDisabled());
+    assert.ok(
+      await p.getByRole("button", { name: /새 목표 시작/ }).isDisabled(),
+    );
     const terms = p.locator(".contract textarea");
     await terms.nth(0).fill("smoke criterion");
     await terms.nth(1).fill("test -f context.txt");
+    await stage("조건 합의");
+    // Keyboard focus is visible on buttons and inputs.
+    await p.getByRole("button", { name: "＋ 첨부" }).focus();
+    await p.keyboard.press("Shift+Tab");
+    await p.keyboard.press("Tab");
+    for (const el of [
+      p.getByRole("button", { name: "＋ 첨부" }),
+      terms.nth(0),
+    ]) {
+      await el.focus();
+      const ring = await el.evaluate((e) => {
+        const c = getComputedStyle(e);
+        return c.outlineStyle !== "none" && c.outlineWidth !== "0px";
+      });
+      assert.ok(ring, "no focus ring on " + el);
+    }
     await click("＋ 첨부");
     await p.locator(".chips li").nth(1).waitFor();
     // Paste a clipboard image that has no file path.
@@ -142,8 +191,10 @@ try {
     assert.equal(await p.locator(".chips li").count(), 3);
     await p.getByRole("button", { name: "dropped.txt 첨부 삭제" }).click();
     await p.screenshot({ path: join(dir, "home.png") });
-    await click("새 목표");
+    // Enter in the goal box starts the goal once its terms are agreed.
+    await p.locator(".composer textarea").press("Enter");
     await view.getByText(/후속 지시/).waitFor();
+    await stage("실행 중");
     await view.getByText("완료 조건 1 · 검증 명령 1").waitFor();
     const context = readFileSync(join(dir, "context.txt"), "utf8");
     assert.ok(context.includes("- smoke criterion"), context);
@@ -162,8 +213,10 @@ try {
     // Refine the goal with Claude before starting it.
     const box = p.locator(".composer textarea");
     await box.fill("rough idea");
+    await stage("목표 입력");
     await click("AI와 구체화");
     await p.getByText("question 1?").waitFor();
+    await stage("구체화");
     assert.equal(await box.inputValue(), "draft goal");
     assert.match(
       readFileSync(join(second, "refine.txt"), "utf8"),
@@ -181,7 +234,23 @@ try {
     assert.match(sent, /may have edited it\):\ndraft goal edited/);
     assert.match(sent, /\[You\] question 1\?\n\[Person\] yes$/);
     assert.equal(await box.inputValue(), "smoke goal parallel refined");
+    await stage("조건 합의");
     await p.screenshot({ path: join(dir, "refine.png") });
+    // A long conversation and a long condition list scroll in place.
+    for (const n of [3, 4]) {
+      await p.getByPlaceholder(/답변하거나/).fill("long answer ".repeat(120));
+      await p.getByPlaceholder(/답변하거나/).press("Enter");
+      await p.getByText(`question ${n}?`).waitFor();
+    }
+    await p
+      .locator(".contract textarea")
+      .nth(0)
+      .fill(Array.from({ length: 40 }, (_, i) => "criterion " + i).join("\n"));
+    await inView();
+    await p.setViewportSize({ width: 840, height: 670 });
+    await inView();
+    await p.screenshot({ path: join(dir, "long.png") });
+    await p.locator(".contract textarea").nth(0).fill("refined criterion");
     await click("새 목표");
     await p.locator(".refine").waitFor({ state: "detached" });
     await view.getByText(/후속 지시/).waitFor();
@@ -206,7 +275,9 @@ try {
     await p.getByRole("button", { name: "＋", exact: true }).click();
     await p.locator(".chips li").nth(1).waitFor();
     await click("즉시 전송");
-    await view.getByText(/완료 · 검증 명령 통과 · 추천 프롬프트 대기/).waitFor();
+    await view
+      .getByText(/완료 · 검증 명령 통과 · 추천 프롬프트 대기/)
+      .waitFor();
     // After a verified turn Moltloop places and submits Claude's suggestion.
     await p.waitForFunction(
       () =>
@@ -246,7 +317,9 @@ try {
       .or(p.locator("pre").filter({ hasText: "verified smoke goal" }))
       .first()
       .waitFor();
-    await click("닫기");
+    // Esc closes the drawer.
+    await p.keyboard.press("Escape");
+    await p.locator(".drawer").waitFor({ state: "detached" });
     await p.reload();
     await click("이어서 실행");
     await view.getByText(/후속 지시/).waitFor();

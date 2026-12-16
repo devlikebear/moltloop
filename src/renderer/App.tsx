@@ -140,6 +140,25 @@ type State = {
   undo: boolean;
   home: boolean;
 };
+// The goal flow: write a goal, refine it with Claude, agree on completion
+// and verification terms, then run. One stage is current at a time.
+const STEPS = ["목표 입력", "구체화", "조건 합의", "실행 중"];
+function Steps({ step }: { step: number }) {
+  return (
+    <ol className="steps" aria-label="진행 단계">
+      {STEPS.map((label, i) => (
+        <li
+          key={label}
+          aria-current={i === step ? "step" : undefined}
+          data-done={i < step || undefined}
+        >
+          <b>{i < step ? "✓" : i + 1}</b>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
 function App() {
   const [s, set] = useState<State>();
   useEffect(() => {
@@ -207,6 +226,49 @@ function Workspace({ s }: { s: State }) {
     log.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
   }, [chat.length, thinking]);
   const refinable = enabled && typeof window.loop.refine === "function";
+  const agreed = list(criteria).length > 0,
+    ready = !!chat.at(-1)?.ready;
+  const step = s.active
+    ? 3
+    : thinking || (chat.length > 0 && !ready)
+      ? 1
+      : agreed || ready
+        ? 2
+        : 0;
+  const canStart = !(
+    s.busy ||
+    pending ||
+    thinking ||
+    s.preview ||
+    !(goal.trim() || goalFiles.list.length) ||
+    !agreed ||
+    !s.installed
+  );
+  const canRefine =
+    refinable &&
+    !thinking &&
+    !pending &&
+    !s.preview &&
+    s.installed &&
+    !!goal.trim();
+  // Exactly one primary action per stage.
+  const lead =
+    step === 1
+      ? "answer"
+      : step === 2
+        ? "start"
+        : s.goal && !goal.trim()
+          ? "resume"
+          : "refine";
+  const tone = (key: string) => (lead === key ? "primary" : "quiet");
+  useEffect(() => {
+    if (!tab) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") show("");
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [tab]);
   useEffect(() => () => window.loop.refineCancel?.(), []);
   // One refinement turn: Claude answers with questions and a new goal draft,
   // which replaces the composer text so the person can edit or start it.
@@ -466,8 +528,9 @@ function Workspace({ s }: { s: State }) {
           {s.error} <button onClick={() => act("clear")}>닫기</button>
         </aside>
       )}
+      <Steps step={step} />
       {s && !s.active && (
-        <section>
+        <section data-step={step}>
           <small>
             ●　CLAUDE CODE　 /　 {s.installed ? "연결 준비됨" : "설치 필요"}
           </small>
@@ -484,7 +547,7 @@ function Workspace({ s }: { s: State }) {
                 }
               </b>
               <button
-                className="primary"
+                className={lead === "resume" ? "primary" : undefined}
                 disabled={s.busy}
                 onClick={() => start("resume")}
               >
@@ -498,15 +561,30 @@ function Workspace({ s }: { s: State }) {
             {...goalFiles.zone}
           >
             <textarea
-              placeholder="목표와 완료 조건을 입력하세요 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
+              aria-label="목표"
+              placeholder="목표를 입력하세요 · Enter 전송, Shift+Enter 줄바꿈 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
               readOnly={pending || thinking}
               value={goal}
               onChange={(e) => write(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key !== "Enter" ||
+                  e.shiftKey ||
+                  e.nativeEvent.isComposing
+                )
+                  return;
+                // Enter sends: start once terms are agreed, otherwise
+                // begin refining the goal with Claude.
+                e.preventDefault();
+                if (canStart) start("start");
+                else if (!chat.length && canRefine) ask(goal);
+              }}
               onPaste={goalFiles.onPaste}
             />
             <Chips disabled={pending} files={goalFiles} />
             <footer>
               <button
+                className="quiet"
                 disabled={!enabled || pending}
                 onClick={goalFiles.browse}
                 title="이미지 또는 파일 첨부"
@@ -522,31 +600,17 @@ function Workspace({ s }: { s: State }) {
               </span>
               {!chat.length && (
                 <button
+                  className={tone("refine")}
                   title="Claude가 프로젝트를 살펴보고 질문하며 목표와 완료 조건을 함께 다듬습니다"
-                  disabled={
-                    !refinable ||
-                    thinking ||
-                    pending ||
-                    s.preview ||
-                    !s.installed ||
-                    !goal.trim()
-                  }
+                  disabled={!canRefine}
                   onClick={() => ask(goal)}
                 >
                   AI와 구체화　✦
                 </button>
               )}
               <button
-                className="primary"
-                disabled={
-                  s.busy ||
-                  pending ||
-                  thinking ||
-                  s.preview ||
-                  !(goal.trim() || goalFiles.list.length) ||
-                  !list(criteria).length ||
-                  !s.installed
-                }
+                className={tone("start")}
+                disabled={!canStart}
                 title={
                   list(criteria).length
                     ? ""
@@ -572,7 +636,8 @@ function Workspace({ s }: { s: State }) {
             </label>
             <label>
               <span>
-                검증 명령 <small>DONE 뒤 Moltloop가 실행 · 모두 통과해야 완료</small>
+                검증 명령{" "}
+                <small>DONE 뒤 Moltloop가 실행 · 모두 통과해야 완료</small>
               </span>
               <textarea
                 placeholder="npm test"
@@ -592,8 +657,8 @@ function Workspace({ s }: { s: State }) {
                     {t.text}
                     {t.ready && i === chat.length - 1 && (
                       <em>
-                        목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건,
-                        검증 명령을 확인하고 새 목표 시작을 누르세요
+                        목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건, 검증
+                        명령을 확인하고 새 목표 시작을 누르세요
                       </em>
                     )}
                   </li>
@@ -602,7 +667,10 @@ function Workspace({ s }: { s: State }) {
                   <li data-role="ai" className="thinking">
                     <small>Claude</small>
                     프로젝트를 살펴보며 목표를 다듬는 중…
-                    <button onClick={() => window.loop.refineCancel()}>
+                    <button
+                      className="quiet"
+                      onClick={() => window.loop.refineCancel()}
+                    >
                       취소
                     </button>
                   </li>
@@ -610,22 +678,27 @@ function Workspace({ s }: { s: State }) {
               </ol>
               <footer>
                 <input
+                  aria-label="구체화 답변"
                   placeholder="답변하거나 바꿀 점을 적으세요 · Enter 전송"
                   readOnly={thinking}
                   value={answer}
                   onChange={(e) => setAnswer(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing)
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
                       ask(answer);
+                    }
                   }}
                 />
                 <button
+                  className={tone("answer")}
                   disabled={!refinable || thinking || !answer.trim()}
                   onClick={() => ask(answer)}
                 >
                   답변 보내기
                 </button>
                 <button
+                  className="quiet"
                   disabled={thinking}
                   title="대화를 지웁니다. 입력창의 목표는 그대로 둡니다"
                   onClick={() => {
@@ -734,11 +807,23 @@ function Workspace({ s }: { s: State }) {
       </div>
       {tab && (
         <div className="shade" onClick={() => show("")}>
-          <section className="drawer" onClick={(e) => e.stopPropagation()}>
+          <section
+            className="drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={tab === "memory" ? "프로젝트 기억" : "재시도 정책 개선"}
+            onClick={(e) => e.stopPropagation()}
+          >
             <header>
               <h2>{tab === "memory" ? "프로젝트 기억" : "재시도 정책 개선"}</h2>
               <span className="spacer" />
-              <button onClick={() => show("")}>닫기　×</button>
+              <button
+                autoFocus
+                title="Esc로도 닫을 수 있습니다"
+                onClick={() => show("")}
+              >
+                닫기　×
+              </button>
             </header>
             {s?.error && <aside>{s.error}</aside>}
             {tab === "memory" ? (
