@@ -1,6 +1,6 @@
 import { BrowserWindow, dialog, clipboard } from "electron";
 import { join, resolve } from "node:path";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { createPatch } from "diff";
 import { binary, propose } from "./claude";
 import { Promotion } from "./promote";
@@ -31,6 +31,10 @@ export function open(host: Host, store: string) {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   const policy = new Promotion(resolve("src/policy/retry.ts"), store);
+  // The policy file exists only in the app's own source checkout; a packaged
+  // app runs the policy it was built with.
+  const rules = () =>
+    existsSync(policy.path) ? policy.read() : __POLICY_SOURCE__;
   let candidate: { before: string; after: string } | undefined;
   let controller: AbortController | undefined,
     busy = false,
@@ -111,6 +115,7 @@ export function open(host: Host, store: string) {
       if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
       assertScope(key, host.scope());
       if (host.session.pty) throw Error("실행 중인 목표가 있습니다");
+      if (!host.chosen()) throw Error("프로젝트 폴더를 먼저 선택하세요");
       refining?.abort();
       const job = new AbortController();
       refining = job;
@@ -209,14 +214,26 @@ export function open(host: Host, store: string) {
               const path = dialog.showOpenDialogSync(win, {
                 properties: ["openDirectory"],
               })?.[0];
-              if (path) host.open(realpathSync(path));
+              // An unchosen placeholder lane becomes the chosen folder.
+              if (path)
+                if (!host.chosen() && !session.pty)
+                  host.select(realpathSync(path));
+                else host.open(realpathSync(path));
             }
             break;
           case "folder":
             if (!session.pty && !busy) {
-              const path = dialog.showOpenDialogSync(win, {
-                properties: ["openDirectory"],
-              })?.[0];
+              // A recent project opens directly; otherwise ask for a folder.
+              if (raw && !host.recent().includes(raw))
+                throw Error("최근 프로젝트 목록에 없는 폴더입니다");
+              const path =
+                raw ||
+                dialog.showOpenDialogSync(win, {
+                  title: "프로젝트 폴더 선택",
+                  buttonLabel: "이 폴더에서 작업",
+                  defaultPath: host.chosen() ? root : undefined,
+                  properties: ["openDirectory", "createDirectory"],
+                })?.[0];
               if (path) {
                 host.select(realpathSync(path));
               }
@@ -225,6 +242,7 @@ export function open(host: Host, store: string) {
           case "start":
           case "resume":
             if (session.pty || busy) throw Error("실행 중입니다");
+            if (!host.chosen()) throw Error("프로젝트 폴더를 먼저 선택하세요");
             {
               busy = true;
               refresh();
@@ -235,9 +253,10 @@ export function open(host: Host, store: string) {
                   if (!agreed.criteria.length)
                     throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
                   session.memory.start(text.trim(), agreed);
+                  host.choose(root);
                 }
                 host.resetTerminal();
-                await session.loadPolicy(policy.read());
+                await session.loadPolicy(rules());
                 if (session.memory.goal)
                   await session.open(root, name === "resume");
               } finally {
