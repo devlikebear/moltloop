@@ -13,6 +13,11 @@ client.on("connect", () =>
       tool: e.tool_name,
       notice: e.notification_type,
       last: e.last_assistant_message,
+      error: e.error,
+      // Claude ended its turn while its own background agents still run.
+      background: Array.isArray(e.background_tasks)
+        ? e.background_tasks.length
+        : Number(e.background_tasks) || 0,
     }) + "\n",
   ),
 );

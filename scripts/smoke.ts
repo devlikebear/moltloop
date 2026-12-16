@@ -167,8 +167,17 @@ try {
     await p.getByRole("button", { name: "＋", exact: true }).click();
     await p.locator(".chips li").nth(1).waitFor();
     await click("즉시 전송");
-    await view.getByText(/검증 결과 검토/).waitFor();
+    await view.getByText(/검증 결과 검토.*추천 프롬프트 대기/).waitFor();
+    // After a verified turn Moltloop places and submits Claude's suggestion.
+    await p.waitForFunction(
+      () => document.body.innerText.includes("추천 프롬프트 없음"),
+      undefined,
+      { timeout: 30000 },
+    );
     const typed = readFileSync(join(dir, "typed.txt"), "utf8");
+    assert.ok(typed.includes("\x1b[C\r"), JSON.stringify(typed.slice(-40)));
+    await click("추천 자동 입력 켬");
+    await p.getByRole("button", { name: "추천 자동 입력 끔" }).waitFor();
     assert.ok(typed.includes("check (Attached files"), typed);
     assert.ok(typed.includes(JSON.stringify([shot, spec])), typed);
     assert.equal(await p.locator(".chips li").count(), 0);

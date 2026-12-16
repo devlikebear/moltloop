@@ -206,6 +206,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         reason: session.reason,
         active: !!session.pty,
         auto: session.auto,
+        suggest: session.suggest,
         count: session.count,
         goal: session.memory.goal,
         history: session.memory.history(),
