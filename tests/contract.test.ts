@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { contract } from "../src/shared";
 import { Memory } from "../src/main/memory";
-import { Session } from "../src/main/session";
+import { Session, settings } from "../src/main/session";
 import { verify, feedback, summary } from "../src/main/verify";
 import { LIMIT } from "../src/main/goal";
 afterEach(() => vi.useRealTimers());
@@ -12,23 +12,67 @@ const dir = () => mkdtempSync(tmpdir() + "/molt-");
 test("contract normalizes lines and rejects unsafe commands", () => {
   expect(
     contract({ criteria: "- 버튼이 보인다\n\n2) 테스트 통과", checks: "npm test\n" }),
-  ).toEqual({ criteria: ["버튼이 보인다", "테스트 통과"], checks: ["npm test"] });
-  expect(contract(undefined)).toEqual({ criteria: [], checks: [] });
+  ).toEqual({
+    criteria: ["버튼이 보인다", "테스트 통과"],
+    checks: ["npm test"],
+    allow: [],
+  });
+  expect(contract(undefined)).toEqual({ criteria: [], checks: [], allow: [] });
   expect(() => contract({ checks: ["echo a\u0007"] })).toThrow("한 줄");
+});
+
+test("pre-approved commands must be narrow permission rules", () => {
+  expect(
+    contract({
+      allow: "- Bash(npm i -D electron-builder)\nBash(npx tsx scripts/icon.ts)\nWebFetch(domain:example.com)",
+    }).allow,
+  ).toEqual([
+    "Bash(npm i -D electron-builder)",
+    "Bash(npx tsx scripts/icon.ts)",
+    "WebFetch(domain:example.com)",
+  ]);
+  // Blanket shell access is never pre-approved.
+  for (const broad of ["Bash", "Bash(*)", "Bash(:*)", "Bash( * )", "PowerShell", "Monitor(*)"])
+    expect(() => contract({ allow: [broad] })).toThrow("범위");
+  expect(() => contract({ allow: ["npm install"] })).toThrow("형식");
+  expect(() => contract({ allow: ["Bash(a\u0007)"] })).toThrow("형식");
+  expect(() =>
+    contract({ allow: Array.from({ length: 21 }, (_, i) => "Bash(npm run t" + i + ")") }),
+  ).toThrow("20개");
+});
+
+test("pre-approved commands reach Claude Code as allow rules", () => {
+  const hooked = settings("hook", []);
+  expect(hooked.permissions).toBeUndefined();
+  expect(Object.keys(hooked.hooks)).toContain("Stop");
+  expect(hooked.hooks.Stop[0].hooks[0].timeout).toBe(3600);
+  expect(settings("hook", ["Bash(npm i -D x)"]).permissions).toEqual({
+    allow: ["Bash(npm i -D x)"],
+  });
 });
 
 test("the agreed contract travels with the goal into the handoff", () => {
   const root = dir();
   const m = new Memory(root, "project");
-  m.start("goal one", { criteria: ["A works"], checks: ["npm test"] });
-  expect(m.contract).toEqual({ criteria: ["A works"], checks: ["npm test"] });
+  m.start("goal one", {
+    criteria: ["A works"],
+    checks: ["npm test"],
+    allow: ["Bash(npm i -D x)"],
+  });
+  expect(m.contract).toEqual({
+    criteria: ["A works"],
+    checks: ["npm test"],
+    allow: ["Bash(npm i -D x)"],
+  });
   const text = m.handoff();
   expect(text).toContain("- A works");
   expect(text).toContain("Moltloop runs each");
   expect(text).toContain("- npm test");
+  expect(text).toContain("Pre-approved");
+  expect(text).toContain("- Bash(npm i -D x)");
   // A later goal without a contract does not inherit the old one.
   m.start("goal two");
-  expect(m.contract).toEqual({ criteria: [], checks: [] });
+  expect(m.contract).toEqual({ criteria: [], checks: [], allow: [] });
   expect(new Memory(root, "project").task).toBe(2);
 });
 
@@ -75,7 +119,7 @@ test("a check that runs too long or is aborted fails", async () => {
 function session(checks: string[]) {
   const root = dir();
   const m = new Memory(dir(), root);
-  m.start("goal", { criteria: ["done"], checks });
+  m.start("goal", { criteria: ["done"], checks, allow: [] });
   const s = new Session(
     m,
     () => {},
@@ -136,7 +180,7 @@ test("goals without checks keep the previous behaviour", () => {
 
 test("a goal whose last turn completed reads as finished", () => {
   const m = new Memory(dir(), "project");
-  m.start("goal", { criteria: ["done"], checks: ["true"] });
+  m.start("goal", { criteria: ["done"], checks: ["true"], allow: [] });
   m.record("instruction", "do it");
   expect(m.finished).toBe("");
   m.record("state", "완료 · 검증 명령 통과 · 추천 없음 · 입력 대기");

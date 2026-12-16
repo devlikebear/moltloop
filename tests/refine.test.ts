@@ -40,8 +40,11 @@ test("prompt carries the draft, attachments and conversation", () => {
     prompt([{ role: "user", text: "x" }], "", [], {
       criteria: ["edited condition"],
       checks: ["npm test"],
+      allow: ["Bash(npm i -D x)"],
     }),
-  ).toContain("Criteria:\n- edited condition\nChecks:\n- npm test");
+  ).toContain(
+    "Criteria:\n- edited condition\nChecks:\n- npm test\nPre-approved:\n- Bash(npm i -D x)",
+  );
 });
 test("parse reads structured output from the last result event", () => {
   const chunks = [
@@ -55,15 +58,18 @@ test("parse reads structured output from the last result event", () => {
         goal: " 목표 ",
         criteria: ["- 로그인 버튼이 보인다", " "],
         checks: ["npm test", "bad\ncommand"],
+        allow: ["Bash(npm i -D electron-builder)", "Bash(*)", "rm -rf"],
         ready: true,
       },
     }),
   ];
+  // Rules that are malformed or too broad are dropped, not passed on.
   expect(parse(chunks, 0)).toEqual({
     reply: "질문",
     goal: "목표",
     criteria: ["로그인 버튼이 보인다"],
     checks: ["npm test"],
+    allow: ["Bash(npm i -D electron-builder)"],
     ready: true,
   });
   const fallback = line({
@@ -76,6 +82,7 @@ test("parse reads structured output from the last result event", () => {
     goal: "g",
     criteria: [],
     checks: [],
+    allow: [],
     ready: false,
   });
   // Without any completion condition the goal is never ready.

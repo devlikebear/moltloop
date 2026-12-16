@@ -11,6 +11,33 @@ import { verify, summary, feedback } from "./verify";
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
+// Settings for the Claude Code run: Moltloop's hooks, plus the permission
+// rules the person approved for the current goal. Narrow allow rules stay in
+// effect in auto mode and are resolved before its classifier.
+export function settings(command: string, allow: string[]) {
+  const hooks = Object.fromEntries(
+    [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PostToolUse",
+      "PermissionRequest",
+      "Notification",
+      "Stop",
+      "StopFailure",
+    ].map((name) => [
+      name,
+      // Stop may run the agreed verification commands before answering.
+      [
+        {
+          hooks: [
+            { type: "command", command, timeout: name === "Stop" ? 3600 : 6 },
+          ],
+        },
+      ],
+    ]),
+  );
+  return allow.length ? { hooks, permissions: { allow } } : { hooks };
+}
 export class Session {
   // PTY and hook listeners survive a manager swap. Only the recipient changes.
   private channel: { owner: Session } = { owner: this };
@@ -429,27 +456,6 @@ export class Session {
       quote(join(process.cwd(), "scripts/hook.mts")) +
       " " +
       quote(path);
-    const hooks = Object.fromEntries(
-      [
-        "SessionStart",
-        "UserPromptSubmit",
-        "PostToolUse",
-        "PermissionRequest",
-        "Notification",
-        "Stop",
-        "StopFailure",
-      ].map((name) => [
-        name,
-        // Stop may run the agreed verification commands before answering.
-        [
-          {
-            hooks: [
-              { type: "command", command, timeout: name === "Stop" ? 3600 : 6 },
-            ],
-          },
-        ],
-      ]),
-    );
     this.halt();
     this.root = root;
     this.auto = true;
@@ -472,7 +478,7 @@ export class Session {
         binary,
         [
           "--settings",
-          JSON.stringify({ hooks }),
+          JSON.stringify(settings(command, this.memory.contract.allow)),
           "--",
           resume
             ? "Resume the current goal from the Moltloop context. Check actual files first."

@@ -22,22 +22,46 @@ export type Turn = { role: "user" | "ai"; text: string; ready?: boolean };
 // Agreed before a goal starts. criteria: observable outcomes Claude must show.
 // checks: shell commands Moltloop itself runs in the project folder after
 // Claude writes DONE; DONE counts only when every command exits 0.
-export type Contract = { criteria: string[]; checks: string[] };
+// allow: Claude Code permission rules the person approves up front, such as
+// Bash(npm i -D electron-builder), so the run is not stopped by a permission
+// prompt or an auto mode denial for work it is expected to do.
+export type Contract = { criteria: string[]; checks: string[]; allow: string[] };
 const lines = (raw: unknown) =>
   (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split("\n") : [])
     .filter((x): x is string => typeof x === "string")
     .map((x) => x.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
     .filter(Boolean);
+// Tools whose rule without a concrete command would allow any command.
+const SHELLS = new Set(["Bash", "PowerShell", "Monitor"]);
+// Why a permission rule cannot be pre-approved, or "" when it can.
+export function refuse(rule: string) {
+  const m = rule.match(/^([A-Za-z][\w-]*)(?:\((.+)\))?$/);
+  if (!m || rule.length > 300 || /[\x00-\x1f\x7f]/.test(rule))
+    return "허용 명령 형식은 Bash(npm i -D 패키지)처럼 적으세요: " + rule.slice(0, 60);
+  if (SHELLS.has(m[1]) && !/[^\s*:]/.test(m[2] ?? ""))
+    return "모든 명령을 여는 허용은 쓸 수 없습니다. 범위를 좁혀 주세요: " + rule;
+  return "";
+}
 export function contract(raw: unknown): Contract {
-  const value = (raw ?? {}) as { criteria?: unknown; checks?: unknown };
+  const value = (raw ?? {}) as {
+    criteria?: unknown;
+    checks?: unknown;
+    allow?: unknown;
+  };
   const criteria = lines(value.criteria).map((x) => x.slice(0, 500));
   const checks = lines(value.checks);
+  const allow = [...new Set(lines(value.allow))];
   if (criteria.length > 20) throw Error("완료 조건은 20개까지 적을 수 있습니다");
   if (checks.length > 10) throw Error("검증 명령은 10개까지 적을 수 있습니다");
+  if (allow.length > 20) throw Error("허용 명령은 20개까지 적을 수 있습니다");
   for (const c of checks)
     if (c.length > 500 || /[\x00-\x1f\x7f]/.test(c))
       throw Error("검증 명령은 한 줄에 하나씩 적으세요: " + c.slice(0, 60));
-  return { criteria, checks };
+  for (const rule of allow) {
+    const why = refuse(rule);
+    if (why) throw Error(why);
+  }
+  return { criteria, checks, allow };
 }
 export type Draft = {
   goal: string;
@@ -51,4 +75,5 @@ export type Draft = {
   // Completion and verification conditions being agreed, one per line.
   criteria?: string;
   checks?: string;
+  allow?: string;
 };

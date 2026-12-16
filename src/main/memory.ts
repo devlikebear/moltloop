@@ -32,7 +32,10 @@ export class Memory {
   start(goal: string, agreed?: Contract) {
     this.task++;
     this.record("goal", goal);
-    if (agreed && (agreed.criteria.length || agreed.checks.length))
+    if (
+      agreed &&
+      (agreed.criteria.length || agreed.checks.length || agreed.allow.length)
+    )
       this.record("contract", JSON.stringify(agreed));
   }
   // The completion and verification conditions agreed for the current task.
@@ -40,15 +43,15 @@ export class Memory {
     const row = this.rows.findLast(
       (r) => r.kind === "contract" && r.task === this.task,
     );
-    if (!row) return { criteria: [], checks: [] };
+    if (!row) return { criteria: [], checks: [], allow: [] };
     try {
       return contract(JSON.parse(row.text));
     } catch {
-      return { criteria: [], checks: [] };
+      return { criteria: [], checks: [], allow: [] };
     }
   }
   terms() {
-    const { criteria, checks } = this.contract;
+    const { criteria, checks, allow } = this.contract;
     return [
       criteria.length
         ? "Completion conditions agreed with the person (show evidence for each before DONE):\n" +
@@ -57,6 +60,10 @@ export class Memory {
       checks.length
         ? "Verification commands agreed with the person. After you write DONE, Moltloop runs each in the project folder and accepts DONE only if all exit 0. Run them yourself before DONE. Never edit them or weaken what they test:\n" +
           checks.map((c) => "- " + c).join("\n")
+        : "",
+      allow.length
+        ? "Pre-approved by the person for this goal (Claude Code permission rules; these run without asking). Use these exact command forms. Anything else still needs permission:\n" +
+          allow.map((c) => "- " + c).join("\n")
         : "",
     ]
       .filter(Boolean)
