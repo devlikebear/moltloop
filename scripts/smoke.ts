@@ -156,7 +156,7 @@ try {
     await click("종료");
     await p.getByText(/이전 작업/).waitFor();
   }
-  await click("자가 개선");
+  await click("정책 실험");
   await click("Claude로 개선");
   await click("로컬에 적용");
   await p.getByText(/적용 완료/).waitFor();
@@ -165,7 +165,7 @@ try {
     /replan/,
   );
   await p.reload();
-  await click("자가 개선");
+  await click("정책 실험");
   await click("검증만 실행");
   await p.getByText("4/4", { exact: true }).waitFor();
   await click("되돌리기");

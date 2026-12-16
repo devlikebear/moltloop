@@ -1,7 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 const api = {
-  act: (name: string, text?: string, files?: string[]) =>
-    ipcRenderer.invoke("act", name, text, files),
+  build: __BUILD_ID__,
+  act: (name: string, text?: string, files?: string[], scope?: string) =>
+    ipcRenderer.invoke("act", name, text, files, scope),
+  draft: (scope: string, value: unknown) =>
+    ipcRenderer.send("draft", scope, value),
   input: (s: string) => ipcRenderer.send("input", s),
   resize: (x: number, y: number) => ipcRenderer.send("resize", x, y),
   pick: (): Promise<string[]> => ipcRenderer.invoke("pick"),
@@ -13,8 +16,10 @@ const api = {
     ),
   pathOf: (file: File) => webUtils.getPathForFile(file),
   listen: (name: "output" | "state", callback: (data: any) => void) => {
-    if (name === "output" || name === "state")
-      ipcRenderer.on(name, (_, data) => callback(data));
+    if (name !== "output" && name !== "state") throw Error("unknown event");
+    const handler = (_: unknown, data: unknown) => callback(data);
+    ipcRenderer.on(name, handler);
+    return () => void ipcRenderer.removeListener(name, handler);
   },
 };
 contextBridge.exposeInMainWorld("loop", api);

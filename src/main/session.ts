@@ -22,6 +22,10 @@ export class Session {
   count = 0;
   status = "준비";
   waiting = false;
+  running = false;
+  sending = false;
+  reason = "";
+  onBoundary?: () => void;
   constructor(
     public memory: Memory,
     private refresh: () => void,
@@ -48,6 +52,8 @@ export class Session {
         break;
       case "UserPromptSubmit":
         this.waiting = false;
+        this.running = true;
+        this.reason = "";
         this.status = "작업 중";
         if (e.prompt) this.memory.record("instruction", e.prompt);
         break;
@@ -67,14 +73,19 @@ export class Session {
         }
         break;
       case "StopFailure":
+        this.running = false;
+        this.waiting = false;
         this.auto = false;
         this.status = "중단 · 확인 필요";
         break;
       case "Stop": {
+        this.waiting = false;
+        this.running = false;
         const last = e.last ?? "";
         if (last) this.memory.record("progress", last);
         const action = next(last, this.auto, this.count);
         if (action === "continue") {
+          this.running = true;
           this.count++;
           this.status = "후속 지시 " + this.count + "/5";
           this.failures.push(
@@ -98,7 +109,12 @@ export class Session {
             blocked: "사용자 확인 필요",
             review: "검증 결과 검토",
           }[action];
+          this.reason =
+            action === "blocked"
+              ? (last.match(/^BLOCKED:[ \t]*(.+)$/m)?.[1] ?? "")
+              : "";
           this.auto = false;
+          if (action !== "paused") this.onBoundary?.();
           this.memory.record("state", this.status);
         }
         break;
@@ -155,6 +171,8 @@ export class Session {
     this.count = 0;
     this.status = "시작 중 · 터미널 확인";
     this.waiting = true;
+    this.reason = "";
+    this.running = false;
     const cleanup = () =>
       server.close(() => {
         try {
@@ -184,6 +202,8 @@ export class Session {
       term.onData(this.output);
       term.onExit(() => {
         cleanup();
+        this.running = false;
+        this.waiting = false;
         this.pty = undefined;
         this.status = "세션 종료 · 이어가기 가능";
         this.refresh();
@@ -193,14 +213,22 @@ export class Session {
       throw err;
     }
   }
-  send(text: string, now: boolean) {
+  async send(text: string, now: boolean) {
     const term = this.pty;
     if (!term || this.waiting)
       throw Error("터미널에서 먼저 권한 요청을 확인하세요");
     const [value, submit] = keys(text, now);
-    term.write(value);
-    setTimeout(() => {
-      if (this.pty === term && !this.waiting) term.write(submit);
-    }, 120);
+    if (this.sending) throw Error("이전 입력을 전송 중입니다");
+    this.sending = true;
+    try {
+      term.write(value);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (this.pty !== term || this.waiting)
+        throw Error("전송을 확인할 수 없습니다. 터미널을 확인하세요");
+      term.write(submit);
+    } finally {
+      this.sending = false;
+      this.refresh();
+    }
   }
 }

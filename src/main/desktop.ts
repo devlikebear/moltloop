@@ -1,0 +1,237 @@
+import { BrowserWindow, dialog, clipboard } from "electron";
+import { join, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { createPatch } from "diff";
+import { binary, propose } from "./claude";
+import { Promotion } from "./promote";
+import { evaluate } from "./replay";
+import { compose, files, saveImage } from "./attach";
+import { assertScope } from "../shared";
+import type { Host } from "./index";
+export const sourceHashes = __SOURCE_HASHES__;
+export const build = __BUILD_ID__;
+export function open(host: Host, store: string) {
+  const win = new BrowserWindow({
+    show: false,
+    width: 1100,
+    height: 840,
+    minWidth: 840,
+    minHeight: 670,
+    backgroundColor: "#f6f7f4",
+    webPreferences: {
+      preload: join(import.meta.dirname, "../preload/index.cjs"),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  const ipc = win.webContents.ipc;
+  const refresh = () => host.refresh();
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  const policy = new Promotion(resolve("src/policy/retry.ts"), store);
+  let candidate: { before: string; after: string } | undefined;
+  let controller: AbortController | undefined,
+    busy = false,
+    score = "",
+    error = "";
+  async function demo(action: string) {
+    if (busy || host.session.pty)
+      throw Error("진행 중인 작업을 먼저 종료하세요");
+    busy = true;
+    refresh();
+    try {
+      if (action === "undo") {
+        policy.undo();
+        score = "복원 완료";
+        return;
+      }
+      if (action === "apply" && candidate) {
+        policy.apply(candidate.before, candidate.after);
+        try {
+          if (!(await evaluate(policy.read())).valid)
+            throw Error("재검증 실패");
+        } catch (e) {
+          policy.undo();
+          throw e;
+        }
+        candidate = undefined;
+        score = "적용 완료 · 4/4";
+        host.session.memory.record("verification", score);
+        return;
+      }
+      if (action === "discard") {
+        candidate = undefined;
+        score = "폐기 완료";
+        return;
+      }
+      const before = policy.read();
+      const baseline = await evaluate(before);
+      score = baseline.score + "/4";
+      if (baseline.valid || action === "score") return;
+      controller = new AbortController();
+      score += " · Claude 수정 중";
+      refresh();
+      const after = await propose(before, controller.signal);
+      const report = await evaluate(after);
+      if (controller.signal.aborted || !report.valid)
+        throw Error("수정안이 모든 검증을 통과하지 못했습니다");
+      candidate = { before, after };
+      score = baseline.score + "/4 → 4/4 · 회귀 없음";
+      host.session.memory.record("verification", score);
+    } finally {
+      controller = undefined;
+      busy = false;
+    }
+  }
+
+  ipc.handle(
+    "pick",
+    () =>
+      dialog.showOpenDialogSync(win, {
+        properties: ["openFile", "multiSelections"],
+      }) ?? [],
+  );
+  ipc.handle("paste", (_, bytes: Uint8Array, type: string) =>
+    saveImage(join(store, "attachments"), bytes, type),
+  );
+  ipc.on("draft", (_, key, data) => host.draft(win, key, data));
+  ipc.on("input", (_, s) => {
+    if (host.owns(win)) host.session.pty?.write(s);
+  });
+  ipc.on("resize", (_, x, y) => {
+    if (host.owns(win)) host.session.pty?.resize(x, y);
+  });
+  ipc.handle(
+    "act",
+    async (_, name: string, raw = "", paths?: string[], key?: string) => {
+      try {
+        error = "";
+        if (name === "init") {
+          host.init(win);
+          return true;
+        }
+        if (name === "ready") {
+          host.ready(win, raw);
+          return true;
+        }
+        if (host.isPreview(win) && ["activate", "reject"].includes(name)) {
+          assertScope(key, host.scope());
+          await host.update(name);
+          return true;
+        }
+        if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
+        const { session, root } = host;
+        assertScope(key, host.scope());
+        if (
+          [
+            "watch",
+            "check",
+            "activate",
+            "reject",
+            "rollback",
+            "confirm",
+            "cancel",
+          ].includes(name)
+        ) {
+          if (busy || candidate) throw Error("정책 실험을 먼저 마무리하세요");
+          await host.update(name);
+          return true;
+        }
+        if (
+          host.locked() &&
+          !["stop", "copy", "clear", "send", "now", "toggle"].includes(name)
+        )
+          throw Error("버전 검증을 먼저 마무리하세요");
+        const text = compose(raw, files(paths));
+        switch (name) {
+          case "folder":
+            if (!session.pty && !busy) {
+              const path = dialog.showOpenDialogSync(win, {
+                properties: ["openDirectory"],
+              })?.[0];
+              if (path) {
+                host.select(realpathSync(path));
+              }
+            }
+            break;
+          case "start":
+          case "resume":
+            if (session.pty || busy) throw Error("실행 중입니다");
+            {
+              busy = true;
+              refresh();
+              try {
+                if (name === "start" && text.trim())
+                  session.memory.start(text.trim());
+                host.resetTerminal();
+                await session.loadPolicy(policy.read());
+                if (session.memory.goal)
+                  await session.open(root, name === "resume");
+              } finally {
+                busy = false;
+              }
+            }
+            break;
+          case "note":
+            if (text.trim()) session.memory.record("decision", text);
+            break;
+          case "copy":
+            clipboard.writeText(session.memory.handoff());
+            break;
+          case "stop":
+            session.auto = false;
+            session.pty?.kill();
+            controller?.abort();
+            break;
+          case "toggle":
+            if (!session.auto) {
+              await session.send(
+                "Continue the current goal and verify remaining work.",
+                false,
+              );
+              session.count = 0;
+            }
+            session.auto = !session.auto;
+            break;
+          case "now":
+          case "send":
+            await session.send(text, name === "now");
+            break;
+          case "score":
+          case "fix":
+          case "apply":
+          case "discard":
+          case "undo":
+            if (root === realpathSync(process.cwd())) await demo(name);
+            break;
+        }
+
+        return true;
+      } catch (e) {
+        error = String(e);
+        if (!controller && score.includes("수정 중")) score = "수정 중단";
+        return false;
+      } finally {
+        refresh();
+      }
+    },
+  );
+  win.once("closed", () => controller?.abort());
+  return {
+    win,
+    build,
+    load: () =>
+      win.loadFile(join(import.meta.dirname, "../renderer/index.html")),
+    details: () => ({
+      installed: !!binary,
+      error,
+      busy,
+      score,
+      diff: candidate
+        ? createPatch("retry.ts", candidate.before, candidate.after)
+        : "",
+      undo: policy.available,
+    }),
+  };
+}

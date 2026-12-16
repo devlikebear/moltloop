@@ -213,3 +213,45 @@ pre {
   padding: 2px 7px;
   border-radius: 999px;
 }
+.versions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 26px;
+  min-height: 44px;
+  color: #466459;
+  background: #ebf2ee;
+  font-size: 13px;
+}
+.versions small {
+  margin-right: auto;
+}
+.versions button {
+  background: white;
+  padding: 7px 12px;
+}
+.versions .primary {
+  background: #106a50;
+}
+aside {
+  max-height: 90px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.changes {
+  padding: 5px 28px;
+  color: #385c4c;
+  font-size: 13px;
+}
+.changes summary {
+  cursor: pointer;
+}
+.changes pre {
+  max-height: 120px;
+}
+.versions {
+  flex-wrap: wrap;
+}
+.terminal {
+  overflow: hidden;
+}
