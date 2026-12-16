@@ -286,3 +286,271 @@ aside {
   color: #6a8579;
   margin-left: 4px;
 }
+.refine {
+  background: white;
+  border: 1px solid #d8e3db;
+  border-radius: 18px;
+  padding: 14px 18px;
+  margin: 14px 0;
+}
+.refine ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px 0 0;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.refine li {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f0f5f1;
+  max-width: 92%;
+}
+.refine li[data-role="user"] {
+  align-self: flex-end;
+  background: #106a50;
+  color: white;
+}
+.refine li small {
+  display: block;
+  font-size: 12px;
+  opacity: 0.7;
+  margin-bottom: 2px;
+}
+.refine li em {
+  display: block;
+  margin-top: 8px;
+  font-style: normal;
+  font-weight: 600;
+  color: #106a50;
+}
+.refine .thinking button {
+  margin-left: 10px;
+  padding: 4px 10px;
+}
+.refine footer {
+  margin-top: 12px;
+}
+.refine footer input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid #d8e3db;
+  border-radius: 9px;
+}
+main > section {
+  min-height: 0;
+  overflow-y: auto;
+}
+.refine li[data-role="user"] small {
+  color: #cfe7dc;
+  opacity: 1;
+}
+.composer[data-refining] textarea {
+  height: 132px;
+}
+.contract {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  background: white;
+  border: 1px solid #d8e3db;
+  border-radius: 18px;
+  padding: 14px 18px;
+  margin: 14px 0;
+}
+.contract label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 14px;
+}
+.contract label small {
+  font-weight: 500;
+  color: #6a8579;
+  letter-spacing: 0;
+}
+.contract textarea {
+  height: 96px;
+  font-size: 14px;
+  line-height: 1.5;
+  background: #f6f9f7;
+  border-radius: 9px;
+  padding: 8px 10px;
+}
+.contract label:last-child textarea {
+  font-family: Menlo, monospace;
+  font-size: 13px;
+}
+.terms {
+  font-size: 13px;
+  color: #42594f;
+}
+.terms summary {
+  cursor: pointer;
+  white-space: nowrap;
+}
+.terms ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+/* Keyboard focus is always visible. */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #078460;
+  outline-offset: 2px;
+}
+.composer textarea:focus-visible {
+  outline: none;
+}
+.composer:focus-within {
+  border-color: #078460;
+  box-shadow: 0 0 0 3px #07846026;
+}
+.contract textarea:focus-visible {
+  outline-offset: 0;
+}
+/* Action hierarchy: one primary, plain secondary, quiet tertiary. */
+.quiet {
+  background: transparent;
+  color: #3d5c50;
+}
+.quiet:hover:not(:disabled) {
+  background: #eef3ef;
+  filter: none;
+}
+.primary:disabled {
+  opacity: 0.4;
+}
+.composer footer {
+  gap: 8px;
+  margin-top: 8px;
+}
+.composer footer span {
+  font-size: 13px;
+}
+/* Stage indicator for the goal flow. */
+.steps {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 10px 24px;
+  font-size: 13px;
+  color: #7a9087;
+}
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px 5px 6px;
+  border-radius: 999px;
+}
+.steps li + li::before {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: #c6d4ca;
+  margin: 0 6px 0 -12px;
+}
+.steps b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid #c6d4ca;
+  font-size: 11px;
+}
+.steps li[data-done] {
+  color: #2f5a48;
+}
+.steps li[data-done] b {
+  background: #d9ebe1;
+  border-color: #d9ebe1;
+  color: #106a50;
+}
+.steps li[aria-current="step"] {
+  background: #106a50;
+  color: white;
+  font-weight: 650;
+}
+.steps li[aria-current="step"] b {
+  background: white;
+  border-color: white;
+  color: #106a50;
+}
+/* The flow fills the window: composer, terms and reply box stay put while
+   the conversation scrolls inside its own panel. */
+main > section {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 3vh;
+}
+main > section > * {
+  flex-shrink: 0;
+}
+main > section h1 {
+  margin: 10px 0 18px;
+}
+main > section:not([data-step="0"]) h1,
+main > section:not([data-step="0"]) > p {
+  display: none;
+}
+main > section:not([data-step="0"]) .composer,
+main > section:not([data-step="0"]) .contract,
+main > section:not([data-step="0"]) .refine {
+  margin: 8px 0;
+}
+main > section:not([data-step="0"]) > small {
+  display: none;
+}
+main > section:not([data-step="0"]) .composer {
+  padding: 12px 16px;
+}
+main > section:not([data-step="0"]) .composer textarea {
+  height: 84px;
+}
+main > section:not([data-step="0"]) .contract {
+  padding: 10px 16px;
+}
+main > section:not([data-step="0"]) .contract textarea {
+  height: 60px;
+}
+main > section:not([data-step="0"]) {
+  padding-top: 4px;
+  padding-bottom: 12px;
+}
+main > section > .refine {
+  flex: 1 1 auto;
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+}
+.refine footer {
+  flex-shrink: 0;
+  gap: 8px;
+}
+article[data-finished] {
+  flex-wrap: wrap;
+}
+article .done {
+  flex-basis: 100%;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 650;
+  color: #106a50;
+}
+article[data-finished] b {
+  color: #42594f;
+}

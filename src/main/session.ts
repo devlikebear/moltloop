@@ -7,6 +7,7 @@ import { Memory } from "./memory";
 import { compilePolicy } from "./replay";
 import { createHash } from "node:crypto";
 import { automatic, keys, LIMIT, next, retryDelay } from "./goal";
+import { verify, summary, feedback } from "./verify";
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
@@ -28,6 +29,7 @@ export class Session {
     this.reason = old.reason;
     this.failures = [...old.failures];
     this.decide = old.decide;
+    this.root = old.root;
     // Timers belong to the old manager. Re-arm the pending step here.
     const pending = old.pending?.kind;
     const failure = old.failure;
@@ -45,6 +47,15 @@ export class Session {
     this.failures = [];
   }
   pty?: IPty;
+  root = "";
+  // Running the agreed verification commands after a DONE.
+  private checking?: AbortController;
+  // Stop the session's own work: pending input and running verification.
+  halt() {
+    this.cancel();
+    this.checking?.abort();
+    this.checking = undefined;
+  }
   // The person's choice. Boundaries (DONE, BLOCKED, limit) no longer turn it
   // off; they only end the current unattended run.
   auto = true;
@@ -105,7 +116,11 @@ export class Session {
       if (!this.live(term) || !this.suggest) return this.cancel();
       if (tries >= Session.offerTries) {
         this.cancel();
-        this.status = "추천 프롬프트 없음 · 입력 대기";
+        // Keep the outcome in view: the work is done, only the
+        // unattended next step is missing.
+        this.status =
+          this.status.replace(/ · 추천 프롬프트 대기$/, "") +
+          " · 추천 없음 · 입력 대기";
         this.refresh();
         return;
       }
@@ -180,15 +195,18 @@ export class Session {
     private refresh: () => void,
     private output: (text: string) => void,
   ) {}
-  hook(e: {
-    event: string;
+  hook(
+    e: {
+      event: string;
     prompt?: string;
     last?: string;
     notice?: string;
     tool?: string;
-    error?: string;
-    background?: number;
-  }) {
+      error?: string;
+      background?: number;
+    },
+    signal?: AbortSignal,
+  ): object | Promise<object> {
     let response = {};
     switch (e.event) {
       case "SessionStart":
@@ -292,30 +310,89 @@ export class Session {
             protocol;
           this.memory.record("state", strategy + this.status);
           response = { decision: "block", reason };
-        } else {
-          this.status = {
-            paused: this.auto ? "자동 진행 한도 · 입력 대기" : "일시 정지",
-            blocked: "사용자 확인 필요",
-            review: "검증 결과 검토",
-          }[action];
-          this.reason =
-            action === "blocked"
-              ? (last.match(/^BLOCKED:[ \t]*(.+)$/m)?.[1] ?? "")
-              : "";
-          if (action !== "paused") this.onBoundary?.();
-          if (action === "review" && this.suggest && this.auto) {
-            if (this.count < LIMIT) {
-              this.status += " · 추천 프롬프트 대기";
-              this.offer();
-            } else this.status += " · 자동 진행 한도";
-          }
-          this.memory.record("state", this.status);
-        }
+        } else if (action === "review" && this.memory.contract.checks.length) {
+          const pending = this.check(signal);
+          this.refresh();
+          return pending;
+        } else this.settle(action, last);
         break;
       }
     }
     this.refresh();
     return response;
+  }
+  private settle(action: "paused" | "blocked" | "review", last: string) {
+    this.status = {
+      paused: this.auto ? "자동 진행 한도 · 입력 대기" : "일시 정지",
+      blocked: "사용자 확인 필요",
+      // With agreed checks, Moltloop verified the DONE itself; without them
+      // only Claude's report backs it.
+      review: this.memory.contract.checks.length
+        ? "완료 · 검증 명령 통과"
+        : "완료 보고 · 검증 결과 검토",
+    }[action];
+    this.reason =
+      action === "blocked"
+        ? (last.match(/^BLOCKED:[ \t]*(.+)$/m)?.[1] ?? "")
+        : "";
+    if (action !== "paused") this.onBoundary?.();
+    if (action === "review" && this.suggest && this.auto) {
+      if (this.count < LIMIT) {
+        this.status += " · 추천 프롬프트 대기";
+        this.offer();
+      } else this.status += " · 자동 진행 한도";
+    }
+    this.memory.record("state", this.status);
+  }
+  // Claude wrote DONE: run the agreed commands before accepting it. The Stop
+  // hook stays open meanwhile, so Claude's turn has not ended yet.
+  private async check(signal?: AbortSignal): Promise<object> {
+    const { checks } = this.memory.contract;
+    const job = new AbortController();
+    this.checking?.abort();
+    this.checking = job;
+    const stop = () => job.abort();
+    signal?.addEventListener("abort", stop, { once: true });
+    this.running = true;
+    try {
+      const results = await verify(this.root, checks, job.signal, (c, i) => {
+        this.status = "검증 중 · " + c + " (" + (i + 1) + "/" + checks.length + ")";
+        this.refresh();
+      });
+      if (job.signal.aborted) {
+        this.running = false;
+        this.status = "검증 중단 · 입력 대기";
+        this.memory.record("state", this.status);
+        return {};
+      }
+      const passed =
+        results.length === checks.length && results.every((r) => r.ok);
+      this.memory.record(
+        "verification",
+        (passed ? "검증 통과 · " : "검증 실패 · ") + summary(results),
+      );
+      if (passed) {
+        this.running = false;
+        this.settle("review", "");
+        return {};
+      }
+      const failed = results.find((r) => !r.ok)!;
+      if (this.auto && this.count < LIMIT) {
+        this.count++;
+        this.status = "검증 실패 · 수정 지시 " + this.count + "/" + LIMIT;
+        this.memory.record("state", this.status);
+        return { decision: "block", reason: feedback(results, checks) };
+      }
+      this.running = false;
+      this.status = "검증 실패 · 사용자 확인 필요";
+      this.reason = "검증 실패: " + failed.command;
+      this.memory.record("state", this.status);
+      return {};
+    } finally {
+      signal?.removeEventListener("abort", stop);
+      if (this.checking === job) this.checking = undefined;
+      this.refresh();
+    }
   }
   async open(root: string, resume: boolean) {
     if (!binary || this.pty)
@@ -325,15 +402,19 @@ export class Session {
     const channel = this.channel;
     const server = createServer((socket) => {
       let data = "";
+      // Claude Code cancelled the hook (Esc, timeout): stop its work.
+      const gone = new AbortController();
+      socket.on("close", () => gone.abort());
       socket.on("error", () => {});
       socket.on("data", (part) => {
         data += part;
         if (data.endsWith("\n")) {
-          try {
-            socket.end(JSON.stringify(channel.owner.hook(JSON.parse(data))));
-          } catch {
-            socket.end("{}");
-          }
+          Promise.resolve()
+            .then(() => channel.owner.hook(JSON.parse(data), gone.signal))
+            .then(
+              (r) => socket.end(JSON.stringify(r)),
+              () => socket.end("{}"),
+            );
         }
       });
     });
@@ -359,10 +440,18 @@ export class Session {
         "StopFailure",
       ].map((name) => [
         name,
-        [{ hooks: [{ type: "command", command, timeout: 6 }] }],
+        // Stop may run the agreed verification commands before answering.
+        [
+          {
+            hooks: [
+              { type: "command", command, timeout: name === "Stop" ? 3600 : 6 },
+            ],
+          },
+        ],
       ]),
     );
-    this.cancel();
+    this.halt();
+    this.root = root;
     this.auto = true;
     this.count = 0;
     this.dirty = false;
@@ -403,7 +492,7 @@ export class Session {
         cleanup();
         const owner = channel.owner;
         if (owner.pty !== term) return;
-        owner.cancel();
+        owner.halt();
         owner.running = false;
         owner.waiting = false;
         owner.pty = undefined;

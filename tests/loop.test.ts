@@ -84,7 +84,7 @@ test("without a suggestion the offer gives up and waits", () => {
   s.hook({ event: "Stop", last: "DONE: ok" });
   vi.advanceTimersByTime(Session.offerDelay * (Session.offerTries + 3));
   expect(writes.filter((w) => w === "\r").length).toBe(Session.offerTries);
-  expect(s.status).toBe("추천 프롬프트 없음 · 입력 대기");
+  expect(s.status).toMatch(/^완료 보고 · 검증 결과 검토.* · 추천 없음 · 입력 대기$/);
   // A prompt the person types later is theirs, not an unattended step.
   user(s, "mine");
   expect(s.count).toBe(0);

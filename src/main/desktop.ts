@@ -6,7 +6,8 @@ import { binary, propose } from "./claude";
 import { Promotion } from "./promote";
 import { evaluate } from "./replay";
 import { compose, files, saveImage } from "./attach";
-import { assertScope } from "../shared";
+import { refine, turns } from "./refine";
+import { assertScope, contract } from "../shared";
 import type { Host } from "./index";
 export const sourceHashes = __SOURCE_HASHES__;
 export const build = __BUILD_ID__;
@@ -95,6 +96,39 @@ export function open(host: Host, store: string) {
     saveImage(join(store, "attachments"), bytes, type),
   );
   ipc.on("draft", (_, key, data) => host.draft(win, key, data));
+  // Goal refinement runs beside the session, one request per window.
+  let refining: AbortController | undefined;
+  ipc.handle(
+    "refine",
+    async (
+      _,
+      key: string,
+      chat: unknown,
+      draft: unknown,
+      paths: unknown,
+      terms: unknown,
+    ) => {
+      if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
+      assertScope(key, host.scope());
+      if (host.session.pty) throw Error("실행 중인 목표가 있습니다");
+      refining?.abort();
+      const job = new AbortController();
+      refining = job;
+      try {
+        return await refine(
+          host.root,
+          turns(chat),
+          typeof draft === "string" ? draft.slice(0, 8000) : "",
+          files(paths),
+          job.signal,
+          contract(terms),
+        );
+      } finally {
+        if (refining === job) refining = undefined;
+      }
+    },
+  );
+  ipc.on("refine-cancel", () => refining?.abort());
   ipc.on("input", (_, s, key) => {
     if (host.owns(win) && key === host.scope()) {
       host.session.typed(s);
@@ -106,7 +140,14 @@ export function open(host: Host, store: string) {
   });
   ipc.handle(
     "act",
-    async (_, name: string, raw = "", paths?: string[], key?: string) => {
+    async (
+      _,
+      name: string,
+      raw = "",
+      paths?: string[],
+      key?: string,
+      extra?: unknown,
+    ) => {
       try {
         error = "";
         if (name === "init") {
@@ -188,8 +229,13 @@ export function open(host: Host, store: string) {
               busy = true;
               refresh();
               try {
-                if (name === "start" && text.trim())
-                  session.memory.start(text.trim());
+                if (name === "start" && text.trim()) {
+                  // No goal starts without agreed completion conditions.
+                  const agreed = contract(extra);
+                  if (!agreed.criteria.length)
+                    throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
+                  session.memory.start(text.trim(), agreed);
+                }
                 host.resetTerminal();
                 await session.loadPolicy(policy.read());
                 if (session.memory.goal)
@@ -207,7 +253,7 @@ export function open(host: Host, store: string) {
             break;
           case "stop":
             session.auto = false;
-            session.cancel();
+            session.halt();
             session.pty?.kill();
             controller?.abort();
             break;
@@ -248,7 +294,10 @@ export function open(host: Host, store: string) {
       }
     },
   );
-  win.once("closed", () => controller?.abort());
+  win.once("closed", () => {
+    controller?.abort();
+    refining?.abort();
+  });
   return {
     win,
     build,

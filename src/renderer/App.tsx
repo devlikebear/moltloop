@@ -10,9 +10,15 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
-import { matchBuild, type Draft } from "../shared";
+import { matchBuild, type Draft, type Turn } from "../shared";
 const { act: invoke, listen, resize, input, pick, paste, pathOf } = window.loop;
 const name = (p: string) => p.split("/").pop()!;
+// ipcRenderer.invoke wraps main-process errors; keep only the message.
+const reason = (e: unknown) =>
+  String(e).replace(
+    /^Error: Error invoking remote method '[^']+': (Error: )?/,
+    "",
+  );
 const image = (p: string) => /\.(png|jpe?g|gif|webp|heic|svg)$/i.test(p);
 // Multiple attachments for one input: native picker, drag and drop, and
 // clipboard paste (pasted images are saved by the main process).
@@ -124,6 +130,8 @@ type State = {
   suggest: boolean;
   count: number;
   goal: string;
+  finished?: string;
+  contract?: { criteria: string[]; checks: string[] };
   history: string;
   installed: boolean;
   error: string;
@@ -133,6 +141,25 @@ type State = {
   undo: boolean;
   home: boolean;
 };
+// The goal flow: write a goal, refine it with Claude, agree on completion
+// and verification terms, then run. One stage is current at a time.
+const STEPS = ["목표 입력", "구체화", "조건 합의", "실행 중"];
+function Steps({ step }: { step: number }) {
+  return (
+    <ol className="steps" aria-label="진행 단계">
+      {STEPS.map((label, i) => (
+        <li
+          key={label}
+          aria-current={i === step ? "step" : undefined}
+          data-done={i < step || undefined}
+        >
+          <b>{i < step ? "✓" : i + 1}</b>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
 function App() {
   const [s, set] = useState<State>();
   useEffect(() => {
@@ -157,6 +184,11 @@ function Workspace({ s }: { s: State }) {
     [message, msg] = useState(s.draft?.message ?? ""),
     [note, save] = useState(s.draft?.note ?? ""),
     [tab, show] = useState(""),
+    [chat, setChat] = useState<Turn[]>(s.draft?.chat ?? []),
+    [answer, setAnswer] = useState(s.draft?.answer ?? ""),
+    [criteria, setCriteria] = useState(s.draft?.criteria ?? ""),
+    [checks, setChecks] = useState(s.draft?.checks ?? ""),
+    [thinking, think] = useState(false),
     [copied, copy] = useState(false);
   const goalFiles = useFiles(s.draft?.goalFiles ?? [], report, enabled),
     promptFiles = useFiles(s.draft?.promptFiles ?? [], report, enabled);
@@ -168,8 +200,103 @@ function Workspace({ s }: { s: State }) {
         note,
         goalFiles: goalFiles.list,
         promptFiles: promptFiles.list,
+        chat,
+        answer,
+        criteria,
+        checks,
       });
-  }, [goal, message, note, goalFiles.list, promptFiles.list]);
+  }, [
+    goal,
+    message,
+    note,
+    goalFiles.list,
+    promptFiles.list,
+    chat,
+    answer,
+    criteria,
+    checks,
+  ]);
+  const list = (text: string) =>
+    text
+      .split("\n")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const terms = () => ({ criteria: list(criteria), checks: list(checks) });
+  const log = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    log.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
+  }, [chat.length, thinking]);
+  const refinable = enabled && typeof window.loop.refine === "function";
+  const agreed = list(criteria).length > 0,
+    ready = !!chat.at(-1)?.ready;
+  const step = s.active
+    ? 3
+    : thinking || (chat.length > 0 && !ready)
+      ? 1
+      : agreed || ready
+        ? 2
+        : 0;
+  const canStart = !(
+    s.busy ||
+    pending ||
+    thinking ||
+    s.preview ||
+    !(goal.trim() || goalFiles.list.length) ||
+    !agreed ||
+    !s.installed
+  );
+  const canRefine =
+    refinable &&
+    !thinking &&
+    !pending &&
+    !s.preview &&
+    s.installed &&
+    !!goal.trim();
+  // Exactly one primary action per stage.
+  const lead =
+    step === 1
+      ? "answer"
+      : step === 2
+        ? "start"
+        : s.goal && !s.finished && !goal.trim()
+          ? "resume"
+          : "refine";
+  const tone = (key: string) => (lead === key ? "primary" : "quiet");
+  useEffect(() => {
+    if (!tab) return;
+    const close = (e: KeyboardEvent) => {
+      if (e.key === "Escape") show("");
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [tab]);
+  useEffect(() => () => window.loop.refineCancel?.(), []);
+  // One refinement turn: Claude answers with questions and a new goal draft,
+  // which replaces the composer text so the person can edit or start it.
+  async function ask(text: string) {
+    if (thinking || pending || !text.trim()) return;
+    const history: Turn[] = [...chat, { role: "user", text: text.trim() }];
+    setChat(history);
+    setAnswer("");
+    think(true);
+    try {
+      const r = await window.loop.refine(
+        s.scope,
+        history.map(({ role, text }) => ({ role, text })),
+        chat.length ? goal : "",
+        goalFiles.list,
+        chat.length ? terms() : { criteria: [], checks: [] },
+      );
+      setChat([...history, { role: "ai", text: r.reply, ready: r.ready }]);
+      write(r.goal);
+      setCriteria(r.criteria.join("\n"));
+      setChecks(r.checks.join("\n"));
+    } catch (e) {
+      report(reason(e));
+    } finally {
+      think(false);
+    }
+  }
   useEffect(() => {
     act("ready", enabled ? __BUILD_ID__ : "invalid");
   }, [s.preview]);
@@ -220,12 +347,25 @@ function Workspace({ s }: { s: State }) {
   const start = async (mode: string) => {
     if (pending) return;
     lock(true);
-    const ok = await act(mode, goal, mode === "start" ? goalFiles.list : []);
+    const ok = await invoke(
+      mode,
+      goal,
+      mode === "start" ? goalFiles.list : [],
+      s.scope,
+      mode === "start" ? terms() : undefined,
+    ).catch((e) => {
+      report(String(e));
+      return false;
+    });
     lock(false);
     if (!ok) return;
     if (mode === "start") {
       write("");
       goalFiles.clear();
+      setChat([]);
+      setAnswer("");
+      setCriteria("");
+      setChecks("");
     }
   };
   async function send(now: boolean) {
@@ -389,16 +529,22 @@ function Workspace({ s }: { s: State }) {
           {s.error} <button onClick={() => act("clear")}>닫기</button>
         </aside>
       )}
+      <Steps step={step} />
       {s && !s.active && (
-        <section>
+        <section data-step={step}>
           <small>
             ●　CLAUDE CODE　 /　 {s.installed ? "연결 준비됨" : "설치 필요"}
           </small>
           <h1>
-            {s.goal ? "이전 작업을 이어갈까요?" : "어떤 목표를 달성할까요?"}
+            {!s.goal
+              ? "어떤 목표를 달성할까요?"
+              : s.finished
+                ? "이전 작업을 마쳤습니다 · 다음 목표를 정할까요?"
+                : "이전 작업을 이어갈까요?"}
           </h1>
           {s.goal && (
-            <article>
+            <article data-finished={s.finished ? "" : undefined}>
+              {s.finished && <em className="done">✓ {s.finished}</em>}
               <b>
                 {
                   s.goal.split(
@@ -407,7 +553,7 @@ function Workspace({ s }: { s: State }) {
                 }
               </b>
               <button
-                className="primary"
+                className={lead === "resume" ? "primary" : undefined}
                 disabled={s.busy}
                 onClick={() => start("resume")}
               >
@@ -415,32 +561,66 @@ function Workspace({ s }: { s: State }) {
               </button>
             </article>
           )}
-          <div className="composer" {...goalFiles.zone}>
+          <div
+            className="composer"
+            data-refining={chat.length > 0 || undefined}
+            {...goalFiles.zone}
+          >
             <textarea
-              placeholder="목표와 완료 조건을 입력하세요 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
-              readOnly={pending}
+              aria-label="목표"
+              placeholder="목표를 입력하세요 · Enter 전송, Shift+Enter 줄바꿈 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
+              readOnly={pending || thinking}
               value={goal}
               onChange={(e) => write(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key !== "Enter" ||
+                  e.shiftKey ||
+                  e.nativeEvent.isComposing
+                )
+                  return;
+                // Enter sends: start once terms are agreed, otherwise
+                // begin refining the goal with Claude.
+                e.preventDefault();
+                if (canStart) start("start");
+                else if (!chat.length && canRefine) ask(goal);
+              }}
               onPaste={goalFiles.onPaste}
             />
             <Chips disabled={pending} files={goalFiles} />
             <footer>
               <button
+                className="quiet"
                 disabled={!enabled || pending}
                 onClick={goalFiles.browse}
                 title="이미지 또는 파일 첨부"
               >
                 ＋ 첨부
               </button>
-              <span>Claude Code　·　자동 이어가기</span>
+              <span>
+                {!list(criteria).length
+                  ? "완료 조건을 정해야 시작합니다"
+                  : list(checks).length
+                    ? "검증 명령 통과 시 완료"
+                    : "검증 명령 없음 · Claude 보고로 완료"}
+              </span>
+              {!chat.length && (
+                <button
+                  className={tone("refine")}
+                  title="Claude가 프로젝트를 살펴보고 질문하며 목표와 완료 조건을 함께 다듬습니다"
+                  disabled={!canRefine}
+                  onClick={() => ask(goal)}
+                >
+                  AI와 구체화　✦
+                </button>
+              )}
               <button
-                className="primary"
-                disabled={
-                  s.busy ||
-                  pending ||
-                  s.preview ||
-                  !(goal.trim() || goalFiles.list.length) ||
-                  !s.installed
+                className={tone("start")}
+                disabled={!canStart}
+                title={
+                  list(criteria).length
+                    ? ""
+                    : "완료 조건을 하나 이상 정해야 시작할 수 있습니다"
                 }
                 onClick={() => start("start")}
               >
@@ -448,6 +628,95 @@ function Workspace({ s }: { s: State }) {
               </button>
             </footer>
           </div>
+          <div className="contract" aria-label="완료 조건과 검증 조건">
+            <label>
+              <span>
+                완료 조건 <small>한 줄에 하나 · 필수</small>
+              </span>
+              <textarea
+                placeholder="끝났다고 볼 결과를 적으세요 · AI와 구체화로 함께 정할 수 있습니다"
+                readOnly={pending || thinking}
+                value={criteria}
+                onChange={(e) => setCriteria(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>
+                검증 명령{" "}
+                <small>DONE 뒤 Moltloop가 실행 · 모두 통과해야 완료</small>
+              </span>
+              <textarea
+                placeholder="npm test"
+                spellCheck={false}
+                readOnly={pending || thinking}
+                value={checks}
+                onChange={(e) => setChecks(e.target.value)}
+              />
+            </label>
+          </div>
+          {(chat.length > 0 || thinking) && (
+            <div className="refine" aria-label="목표 구체화 대화">
+              <ol ref={log}>
+                {chat.map((t, i) => (
+                  <li key={i} data-role={t.role}>
+                    <small>{t.role === "user" ? "나" : "Claude"}</small>
+                    {t.text}
+                    {t.ready && i === chat.length - 1 && (
+                      <em>
+                        목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건, 검증
+                        명령을 확인하고 새 목표 시작을 누르세요
+                      </em>
+                    )}
+                  </li>
+                ))}
+                {thinking && (
+                  <li data-role="ai" className="thinking">
+                    <small>Claude</small>
+                    프로젝트를 살펴보며 목표를 다듬는 중…
+                    <button
+                      className="quiet"
+                      onClick={() => window.loop.refineCancel()}
+                    >
+                      취소
+                    </button>
+                  </li>
+                )}
+              </ol>
+              <footer>
+                <input
+                  aria-label="구체화 답변"
+                  placeholder="답변하거나 바꿀 점을 적으세요 · Enter 전송"
+                  readOnly={thinking}
+                  value={answer}
+                  onChange={(e) => setAnswer(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      ask(answer);
+                    }
+                  }}
+                />
+                <button
+                  className={tone("answer")}
+                  disabled={!refinable || thinking || !answer.trim()}
+                  onClick={() => ask(answer)}
+                >
+                  답변 보내기
+                </button>
+                <button
+                  className="quiet"
+                  disabled={thinking}
+                  title="대화를 지웁니다. 입력창의 목표는 그대로 둡니다"
+                  onClick={() => {
+                    setChat([]);
+                    setAnswer("");
+                  }}
+                >
+                  대화 지우기
+                </button>
+              </footer>
+            </div>
+          )}
           <p>
             이 폴더에서 Claude Code를 실행합니다. 프로젝트의 최근 기억을 함께
             전달합니다.
@@ -459,6 +728,24 @@ function Workspace({ s }: { s: State }) {
           <strong>
             {s?.goal.split(" (Attached files, read each with your tools: ")[0]}
           </strong>
+          {!!(s?.contract?.criteria.length || s?.contract?.checks.length) && (
+            <details className="terms">
+              <summary>
+                완료 조건 {s.contract!.criteria.length} · 검증 명령{" "}
+                {s.contract!.checks.length}
+              </summary>
+              <ul>
+                {s.contract!.criteria.map((c, i) => (
+                  <li key={"c" + i}>{c}</li>
+                ))}
+                {s.contract!.checks.map((c, i) => (
+                  <li key={"k" + i}>
+                    <code>{c}</code>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           <button onClick={() => act("toggle")}>
             {s?.auto ? "자동 진행 켜짐" : "자동 진행 재개"} · {s?.count}/5
           </button>
@@ -526,11 +813,23 @@ function Workspace({ s }: { s: State }) {
       </div>
       {tab && (
         <div className="shade" onClick={() => show("")}>
-          <section className="drawer" onClick={(e) => e.stopPropagation()}>
+          <section
+            className="drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label={tab === "memory" ? "프로젝트 기억" : "재시도 정책 개선"}
+            onClick={(e) => e.stopPropagation()}
+          >
             <header>
               <h2>{tab === "memory" ? "프로젝트 기억" : "재시도 정책 개선"}</h2>
               <span className="spacer" />
-              <button onClick={() => show("")}>닫기　×</button>
+              <button
+                autoFocus
+                title="Esc로도 닫을 수 있습니다"
+                onClick={() => show("")}
+              >
+                닫기　×
+              </button>
             </header>
             {s?.error && <aside>{s.error}</aside>}
             {tab === "memory" ? (

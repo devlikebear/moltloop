@@ -209,6 +209,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         suggest: session.suggest,
         count: session.count,
         goal: session.memory.goal,
+        finished: session.memory.finished,
+        contract: session.memory.contract,
         history: session.memory.history(),
         ...view.details(),
         build: view.build,
@@ -503,7 +505,10 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     },
     shutdown() {
       controller?.abort();
-      for (const lane of lanes.list) lane.pty?.kill();
+      for (const lane of lanes.list) {
+        lane.session.halt();
+        lane.pty?.kill();
+      }
       for (const path of temporary) cleanup(path);
     },
     restored(reason: string) {
