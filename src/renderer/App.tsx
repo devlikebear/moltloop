@@ -131,7 +131,7 @@ type State = {
   count: number;
   goal: string;
   finished?: string;
-  contract?: { criteria: string[]; checks: string[] };
+  contract?: { criteria: string[]; checks: string[]; allow?: string[] };
   history: string;
   installed: boolean;
   error: string;
@@ -188,6 +188,7 @@ function Workspace({ s }: { s: State }) {
     [answer, setAnswer] = useState(s.draft?.answer ?? ""),
     [criteria, setCriteria] = useState(s.draft?.criteria ?? ""),
     [checks, setChecks] = useState(s.draft?.checks ?? ""),
+    [allow, setAllow] = useState(s.draft?.allow ?? ""),
     [thinking, think] = useState(false),
     [copied, copy] = useState(false);
   const goalFiles = useFiles(s.draft?.goalFiles ?? [], report, enabled),
@@ -204,6 +205,7 @@ function Workspace({ s }: { s: State }) {
         answer,
         criteria,
         checks,
+        allow,
       });
   }, [
     goal,
@@ -215,13 +217,18 @@ function Workspace({ s }: { s: State }) {
     answer,
     criteria,
     checks,
+    allow,
   ]);
   const list = (text: string) =>
     text
       .split("\n")
       .map((x) => x.trim())
       .filter(Boolean);
-  const terms = () => ({ criteria: list(criteria), checks: list(checks) });
+  const terms = () => ({
+    criteria: list(criteria),
+    checks: list(checks),
+    allow: list(allow),
+  });
   const log = useRef<HTMLOListElement>(null);
   useEffect(() => {
     log.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
@@ -285,12 +292,13 @@ function Workspace({ s }: { s: State }) {
         history.map(({ role, text }) => ({ role, text })),
         chat.length ? goal : "",
         goalFiles.list,
-        chat.length ? terms() : { criteria: [], checks: [] },
+        chat.length ? terms() : { criteria: [], checks: [], allow: [] },
       );
       setChat([...history, { role: "ai", text: r.reply, ready: r.ready }]);
       write(r.goal);
       setCriteria(r.criteria.join("\n"));
       setChecks(r.checks.join("\n"));
+      setAllow(r.allow.join("\n"));
     } catch (e) {
       report(reason(e));
     } finally {
@@ -366,6 +374,7 @@ function Workspace({ s }: { s: State }) {
       setAnswer("");
       setCriteria("");
       setChecks("");
+      setAllow("");
     }
   };
   async function send(now: boolean) {
@@ -653,6 +662,20 @@ function Workspace({ s }: { s: State }) {
                 onChange={(e) => setChecks(e.target.value)}
               />
             </label>
+            <label>
+              <span>
+                사전 허용 명령{" "}
+                <small>권한 확인 없이 실행</small>
+              </span>
+              <textarea
+                placeholder="Bash(npm i -D electron-builder)"
+                title="이 목표에 필요한 명령을 시작 전에 허용해 권한 확인이나 자동 모드 차단으로 멈추지 않게 합니다. Claude Code 권한 규칙 형식으로 한 줄에 하나씩 적습니다. Bash 전체를 여는 규칙은 쓸 수 없습니다"
+                spellCheck={false}
+                readOnly={pending || thinking}
+                value={allow}
+                onChange={(e) => setAllow(e.target.value)}
+              />
+            </label>
           </div>
           {(chat.length > 0 || thinking) && (
             <div className="refine" aria-label="목표 구체화 대화">
@@ -664,7 +687,7 @@ function Workspace({ s }: { s: State }) {
                     {t.ready && i === chat.length - 1 && (
                       <em>
                         목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건, 검증
-                        명령을 확인하고 새 목표 시작을 누르세요
+                        명령, 사전 허용 명령을 확인하고 새 목표 시작을 누르세요
                       </em>
                     )}
                   </li>
@@ -728,11 +751,16 @@ function Workspace({ s }: { s: State }) {
           <strong>
             {s?.goal.split(" (Attached files, read each with your tools: ")[0]}
           </strong>
-          {!!(s?.contract?.criteria.length || s?.contract?.checks.length) && (
+          {!!(
+            s?.contract?.criteria.length ||
+            s?.contract?.checks.length ||
+            s?.contract?.allow?.length
+          ) && (
             <details className="terms">
               <summary>
                 완료 조건 {s.contract!.criteria.length} · 검증 명령{" "}
-                {s.contract!.checks.length}
+                {s.contract!.checks.length} · 사전 허용{" "}
+                {s.contract!.allow?.length ?? 0}
               </summary>
               <ul>
                 {s.contract!.criteria.map((c, i) => (
@@ -741,6 +769,11 @@ function Workspace({ s }: { s: State }) {
                 {s.contract!.checks.map((c, i) => (
                   <li key={"k" + i}>
                     <code>{c}</code>
+                  </li>
+                ))}
+                {s.contract!.allow?.map((c, i) => (
+                  <li key={"a" + i}>
+                    허용 <code>{c}</code>
                   </li>
                 ))}
               </ul>

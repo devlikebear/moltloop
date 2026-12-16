@@ -356,7 +356,7 @@ main > section {
 }
 .contract {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1.2fr 1fr 1fr;
   gap: 12px;
   background: white;
   border: 1px solid #d8e3db;
@@ -377,6 +377,8 @@ main > section {
   letter-spacing: 0;
 }
 .contract textarea {
+  /* Hints wrap differently per column; keep the fields level. */
+  margin-top: auto;
   height: 96px;
   font-size: 14px;
   line-height: 1.5;
@@ -384,7 +386,7 @@ main > section {
   border-radius: 9px;
   padding: 8px 10px;
 }
-.contract label:last-child textarea {
+.contract label:not(:first-child) textarea {
   font-family: Menlo, monospace;
   font-size: 13px;
 }

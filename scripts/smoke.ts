@@ -27,7 +27,7 @@ if(process.argv.includes('--json-schema')){
  let input='';process.stdin.setEncoding('utf8').on('data',s=>input+=s).on('end',()=>{
   require('node:fs').writeFileSync('refine.txt',input)
   const turns=(input.match(/^\\[Person\\]/gm)||[]).length
-  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?',goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],ready:turns>1}}))
+  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?',goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],allow:turns>1?['Bash(npm i -D smoke-pkg)']:[],ready:turns>1}}))
  })
  return
 }
@@ -36,6 +36,7 @@ if(process.argv.includes('-p')){
  console.log(JSON.stringify({type:'result',subtype:'success',result:${JSON.stringify(fixed)}}));process.exit()
 }
 const {hooks}=JSON.parse(process.argv[3])
+require('node:fs').writeFileSync('settings.txt',process.argv[3])
 function run(name,data){
  const command=hooks[name][0].hooks[0].command
  return JSON.parse(execSync(command,{input:JSON.stringify({hook_event_name:name,...data})}))
@@ -230,6 +231,11 @@ try {
       await p.locator(".contract textarea").nth(1).inputValue(),
       "test -d .",
     );
+    // Claude's suggested pre-approved commands fill the third field.
+    assert.equal(
+      await p.locator(".contract textarea").nth(2).inputValue(),
+      "Bash(npm i -D smoke-pkg)",
+    );
     const sent = readFileSync(join(second, "refine.txt"), "utf8");
     assert.match(sent, /may have edited it\):\ndraft goal edited/);
     assert.match(sent, /\[You\] question 1\?\n\[Person\] yes$/);
@@ -258,6 +264,15 @@ try {
     assert.match(
       readFileSync(join(second, "context.txt"), "utf8"),
       /smoke goal parallel refined/,
+    );
+    // The agreed rules reach Claude Code as allow rules and in its context.
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(second, "settings.txt"), "utf8")).permissions,
+      { allow: ["Bash(npm i -D smoke-pkg)"] },
+    );
+    assert.match(
+      readFileSync(join(second, "context.txt"), "utf8"),
+      /Pre-approved[^\n]*\n- Bash\(npm i -D smoke-pkg\)/,
     );
     await p.screenshot({ path: join(dir, "parallel.png") });
     await p
