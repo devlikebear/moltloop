@@ -5,8 +5,9 @@ const api = {
     ipcRenderer.invoke("act", name, text, files, scope),
   draft: (scope: string, value: unknown) =>
     ipcRenderer.send("draft", scope, value),
-  input: (s: string) => ipcRenderer.send("input", s),
-  resize: (x: number, y: number) => ipcRenderer.send("resize", x, y),
+  input: (s: string, key: string) => ipcRenderer.send("input", s, key),
+  resize: (x: number, y: number, key: string) =>
+    ipcRenderer.send("resize", x, y, key),
   pick: (): Promise<string[]> => ipcRenderer.invoke("pick"),
   paste: async (file: File): Promise<string> =>
     ipcRenderer.invoke(

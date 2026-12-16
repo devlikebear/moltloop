@@ -36,8 +36,7 @@ export function open(host: Host, store: string) {
     score = "",
     error = "";
   async function demo(action: string) {
-    if (busy || host.session.pty)
-      throw Error("진행 중인 작업을 먼저 종료하세요");
+    if (busy || host.running()) throw Error("진행 중인 작업을 먼저 종료하세요");
     busy = true;
     refresh();
     try {
@@ -96,11 +95,11 @@ export function open(host: Host, store: string) {
     saveImage(join(store, "attachments"), bytes, type),
   );
   ipc.on("draft", (_, key, data) => host.draft(win, key, data));
-  ipc.on("input", (_, s) => {
-    if (host.owns(win)) host.session.pty?.write(s);
+  ipc.on("input", (_, s, key) => {
+    if (host.owns(win) && key === host.scope()) host.session.pty?.write(s);
   });
-  ipc.on("resize", (_, x, y) => {
-    if (host.owns(win)) host.session.pty?.resize(x, y);
+  ipc.on("resize", (_, x, y, key) => {
+    if (host.owns(win) && key === host.scope()) host.session.pty?.resize(x, y);
   });
   ipc.handle(
     "act",
@@ -140,11 +139,28 @@ export function open(host: Host, store: string) {
         }
         if (
           host.locked() &&
-          !["stop", "copy", "clear", "send", "now", "toggle"].includes(name)
+          !["lane", "stop", "copy", "clear", "send", "now", "toggle"].includes(
+            name,
+          )
         )
           throw Error("버전 검증을 먼저 마무리하세요");
         const text = compose(raw, files(paths));
         switch (name) {
+          case "lane":
+            if (busy || session.sending) throw Error("입력 처리 중입니다");
+            host.pick(Number(raw));
+            break;
+          case "lane-close":
+            host.close(Number(raw));
+            break;
+          case "lane-new":
+            if (!busy) {
+              const path = dialog.showOpenDialogSync(win, {
+                properties: ["openDirectory"],
+              })?.[0];
+              if (path) host.open(realpathSync(path));
+            }
+            break;
           case "folder":
             if (!session.pty && !busy) {
               const path = dialog.showOpenDialogSync(win, {

@@ -90,7 +90,16 @@ function Chips({ files, disabled }: { files: Files; disabled?: boolean }) {
     </ul>
   );
 }
+type Lane = {
+  id: number;
+  root: string;
+  status: string;
+  active: boolean;
+  attention: boolean;
+  current: boolean;
+};
 type State = {
+  lanes: Lane[];
   changed: string[];
   autoCheck: boolean;
   build: string;
@@ -179,9 +188,9 @@ function Workspace({ s }: { s: State }) {
     t.open(div.current!);
     let restoring = !!s.replay;
     t.onData((value) => {
-      if (!restoring && !s.preview) input(value);
+      if (!restoring && !s.preview) input(value, s.scope);
     });
-    t.onResize(({ cols, rows }) => resize(cols, rows));
+    t.onResize(({ cols, rows }) => resize(cols, rows, s.scope));
     term.current = t;
     fit.current = f;
     const observer = new ResizeObserver(() => {
@@ -203,7 +212,7 @@ function Workspace({ s }: { s: State }) {
     if (s?.active) {
       fit.current?.fit();
       const t = term.current!;
-      resize(t.cols, t.rows);
+      resize(t.cols, t.rows, s.scope);
       t.focus();
     }
   }, [s?.active]);
@@ -251,6 +260,40 @@ function Workspace({ s }: { s: State }) {
         )}
         <button onClick={() => toggle("memory")}>기억 보기</button>
       </header>
+      <nav className="lanes" aria-label="병렬 작업">
+        {s.lanes.map((l) => (
+          <span
+            key={l.id}
+            className="lane"
+            data-current={l.current || undefined}
+            data-active={l.active || undefined}
+            data-attention={l.attention || undefined}
+          >
+            <button
+              title={l.root + " · " + l.status}
+              aria-pressed={l.current}
+              onClick={() => act("lane", String(l.id))}
+            >
+              <i>●</i> {name(l.root)} <small>{l.status}</small>
+            </button>
+            {!l.active && s.lanes.length > 1 && (
+              <button
+                aria-label={name(l.root) + " 작업 창 닫기"}
+                onClick={() => act("lane-close", String(l.id))}
+              >
+                ×
+              </button>
+            )}
+          </span>
+        ))}
+        <button
+          title="다른 폴더에서 Claude Code를 동시에 실행합니다"
+          disabled={s.preview}
+          onClick={() => act("lane-new")}
+        >
+          ＋ 병렬 작업
+        </button>
+      </nav>
       <div className="versions">
         <small>
           빌드 {s.build?.slice(0, 8) ?? "이전 버전"}{" "}

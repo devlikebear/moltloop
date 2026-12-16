@@ -12,7 +12,8 @@
     "replay": "tsx src/main/score.ts",
     "postinstall": "tsx scripts/pty.ts",
     "smoke": "npm run build && tsx scripts/smoke.ts",
-    "test:upgrade": "npm run build && tsx scripts/upgrade.ts"
+    "test:upgrade": "npm run build && tsx scripts/upgrade.ts",
+    "test:live-upgrade": "tsx scripts/live-upgrade.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

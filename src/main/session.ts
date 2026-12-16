@@ -11,6 +11,24 @@ const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
 export class Session {
+  // PTY and hook listeners survive a manager swap. Only the recipient changes.
+  private channel: { owner: Session } = { owner: this };
+  adopt(old: Session) {
+    this.channel = old.channel;
+    this.pty = old.pty;
+    this.auto = old.auto;
+    this.count = old.count;
+    this.status = old.status;
+    this.waiting = old.waiting;
+    this.running = old.running;
+    this.sending = false;
+    this.reason = old.reason;
+    this.failures = [...old.failures];
+    this.decide = old.decide;
+  }
+  connect() {
+    this.channel.owner = this;
+  }
   private failures: string[] = [];
   private decide?: (history: string[]) => string;
   async loadPolicy(source: string) {
@@ -128,6 +146,7 @@ export class Session {
       throw Error("Claude 설치 또는 실행 상태를 확인하세요");
     const dir = mkdtempSync("/tmp/molt-"),
       path = join(dir, "events");
+    const channel = this.channel;
     const server = createServer((socket) => {
       let data = "";
       socket.on("error", () => {});
@@ -135,7 +154,7 @@ export class Session {
         data += part;
         if (data.endsWith("\n")) {
           try {
-            socket.end(JSON.stringify(this.hook(JSON.parse(data))));
+            socket.end(JSON.stringify(channel.owner.hook(JSON.parse(data))));
           } catch {
             socket.end("{}");
           }
@@ -199,14 +218,16 @@ export class Session {
         },
       );
       this.pty = term;
-      term.onData(this.output);
+      term.onData((data) => channel.owner.output(data));
       term.onExit(() => {
         cleanup();
-        this.running = false;
-        this.waiting = false;
-        this.pty = undefined;
-        this.status = "세션 종료 · 이어가기 가능";
-        this.refresh();
+        const owner = channel.owner;
+        if (owner.pty !== term) return;
+        owner.running = false;
+        owner.waiting = false;
+        owner.pty = undefined;
+        owner.status = "세션 종료 · 이어가기 가능";
+        owner.refresh();
       });
     } catch (err) {
       cleanup();
@@ -223,7 +244,7 @@ export class Session {
     try {
       term.write(value);
       await new Promise((resolve) => setTimeout(resolve, 120));
-      if (this.pty !== term || this.waiting)
+      if (this.channel.owner !== this || this.pty !== term || this.waiting)
         throw Error("전송을 확인할 수 없습니다. 터미널을 확인하세요");
       term.write(submit);
     } finally {

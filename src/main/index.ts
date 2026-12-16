@@ -5,17 +5,40 @@ import { realpathSync, existsSync, appendFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Memory } from "./memory";
 import { Session } from "./session";
+import { Lanes } from "./lanes";
 import { snapshot, checkpoint, readJSON, validate } from "./update";
-import { fingerprint, manifest } from "./build-id";
-import { scopeKey, canSwitch, type Draft } from "../shared";
+import { fingerprint } from "./build-id";
+import { scopeKey, type Draft } from "../shared";
 import type * as Desktop from "./desktop";
 type View = ReturnType<typeof Desktop.open>;
 export type Host = ReturnType<typeof supervisor>;
+export interface Router {
+  host: Host;
+  bind(host: Host): void;
+}
+export const version = __BUILD_ID__;
+export const protocol = 1;
+type Manager = typeof supervisor;
+type Transfer = {
+  active: View;
+  previous?: View;
+  factories: Map<View, Manager>;
+  versions: Map<View, Record<string, string>>;
+  paths: Map<View, string>;
+  temporary: Set<string>;
+  epoch: number;
+  autoCheck: boolean;
+  lastAttempt: string;
+  source: string;
+  target: string;
+  current: number;
+  list: { id: number; root: string; buffer: string; session: Session }[];
+};
 async function load(dir: string): Promise<typeof Desktop> {
   const url = pathToFileURL(join(dir, "desktop.js")).href;
   return import(/* @vite-ignore */ url);
 }
-function supervisor(store: string) {
+export function supervisor(store: string, router: Router, saved?: Transfer) {
   const home = realpathSync(process.cwd());
   const local = existsSync(join(home, "electron.vite.config.ts"));
   const prefix = join(
@@ -23,43 +46,62 @@ function supervisor(store: string) {
     "loop-" + createHash("sha256").update(home).digest("hex").slice(0, 16),
   );
   const drafts = readJSON<Record<string, Draft>>(prefix + ".json", {});
-  const versions = new Map<View, Record<string, string>>();
-  let root = home,
-    buffer = "",
-    epoch = 0;
-  let active: View, preview: View | undefined, previous: View | undefined;
+  const factories = saved?.factories ?? new Map<View, Manager>();
+  const versions = saved?.versions ?? new Map<View, Record<string, string>>();
+  let epoch = saved?.epoch ?? 0;
+  let active = saved?.active as View,
+    preview: View | undefined,
+    previous = saved?.previous;
   let changed: string[] = [];
   let phase = "idle",
     label = "",
     failure = "",
-    target = "",
-    source = "",
+    target = saved?.target ?? "",
+    source = saved?.source ?? "",
     checkedScope = "";
   let controller: AbortController | undefined,
     timer: ReturnType<typeof setTimeout> | undefined;
   let verified = false;
-  let lastAttempt = "";
-  const temporary = new Set<string>();
-  const paths = new Map<View, string>();
+  let lastAttempt = saved?.lastAttempt ?? "";
+  const temporary = saved?.temporary ?? new Set<string>();
+  const paths = saved?.paths ?? new Map<View, string>();
   function cleanup(path?: string) {
     if (path && temporary.delete(path))
       rmSync(path, { recursive: true, force: true, maxRetries: 2 });
   }
-  app.on("will-quit", () => {
-    for (const path of temporary) cleanup(path);
-  });
-  let autoCheck = true;
-  function create() {
+  let autoCheck = saved?.autoCheck ?? true;
+  // One lane per folder. Every lane owns a Claude Code PTY that keeps running
+  // while another lane is shown; only the shown lane streams to the window.
+  function create(root: string) {
+    const lane = {
+      root,
+      buffer: "",
+      session: undefined as unknown as Session,
+      get pty() {
+        return lane.session.pty;
+      },
+      get waiting() {
+        return lane.session.waiting;
+      },
+      get running() {
+        return lane.session.running;
+      },
+      get sending() {
+        return lane.session.sending;
+      },
+    };
     const task = new Session(new Memory(store, root), refresh, (s) => {
-      buffer = (buffer + s).slice(-200000);
-      if (active && !active.win.isDestroyed())
+      lane.buffer = (lane.buffer + s).slice(-200000);
+      if (lanes?.current === lane && active && !active.win.isDestroyed())
         active.win.webContents.send("output", s);
     });
+    lane.session = task;
     task.onBoundary = () =>
       setImmediate(() => {
         if (
+          router.host.identity !== identity ||
           !autoCheck ||
-          session !== task ||
+          !lanes.list.some((item) => item === lane) ||
           !task.pty ||
           !local ||
           home !== root ||
@@ -75,10 +117,49 @@ function supervisor(store: string) {
           abort(String(err));
         }
       });
-    return task;
+    return lane;
   }
-  let session = create();
-  const scope = () => scopeKey(root, session.memory.task);
+  const identity = Symbol();
+  const lanes: Lanes<ReturnType<typeof create>> = new Lanes(
+    create,
+    home,
+    saved,
+  );
+  if (saved)
+    for (const entry of saved.list) {
+      const lane = lanes.find(entry.root)!;
+      lane.buffer = entry.buffer;
+      lane.session.adopt(entry.session);
+    }
+  function transfer(to: View, backup?: View): Host {
+    const factory = factories.get(to);
+    if (!factory) throw Error("실행 관리자 정보가 없습니다");
+    return factory(store, router, {
+      active: to,
+      previous: backup,
+      factories,
+      versions,
+      paths,
+      temporary,
+      epoch,
+      autoCheck,
+      lastAttempt,
+      source: active.build,
+      target: to.build,
+      current: lanes.current.id,
+      list: lanes.list.map(({ id, root, buffer, session }) => ({
+        id,
+        root,
+        buffer,
+        session,
+      })),
+    });
+  }
+  const current = () => lanes.current;
+  // The lane whose folder is this app's own source, used by self-update.
+  const own = () => lanes.find(home)?.session ?? current().session;
+  const homeScope = () => scopeKey(home, own().memory.task);
+  const scope = () => scopeKey(current().root, current().session.memory.task);
   const locked = () =>
     phase === "checking" || phase === "preview" || phase === "applying";
   function evidence(event: string, detail = "") {
@@ -86,24 +167,36 @@ function supervisor(store: string) {
       prefix + ".events.jsonl",
       JSON.stringify({
         time: new Date().toISOString(),
-        scope: scope(),
+        scope: homeScope(),
+        manager: version,
+        lanes: lanes.list.map((l) => [l.id, l.pty?.pid]),
         event,
         detail,
         from: source,
         to: target,
         active: active.build,
-        pid: session.pty?.pid,
+        pid: own().pty?.pid,
       }) + "\n",
       { mode: 0o600 },
     );
   }
   function refresh(replaying = false) {
     if (!active) return;
+    const { session, root, buffer } = current();
+    const list = lanes.list.map((l) => ({
+      id: l.id,
+      root: l.root,
+      status: l.session.status,
+      active: !!l.pty,
+      attention: l.waiting || !!l.session.reason,
+      current: l === lanes.current,
+    }));
     for (const view of [active, preview]) {
       if (!view || view.win.isDestroyed()) continue;
       const reviewing = view === preview;
       view.win.webContents.send("state", {
         root,
+        lanes: list,
         replay: replaying ? buffer : undefined,
         scope: scope(),
         epoch,
@@ -118,7 +211,7 @@ function supervisor(store: string) {
         history: session.memory.history(),
         ...view.details(),
         build: view.build,
-        updatable: local && root === home && !process.env.MOLT_CHECK,
+        updatable: local && !!lanes.find(home) && !process.env.MOLT_CHECK,
         phase,
         label,
         failure,
@@ -128,7 +221,7 @@ function supervisor(store: string) {
         rollback: !!previous,
         preview: reviewing,
         verified,
-        safe: canSwitch(session),
+        safe: lanes.safe(),
       });
     }
   }
@@ -139,6 +232,7 @@ function supervisor(store: string) {
   function drop(view?: View) {
     if (view) {
       versions.delete(view);
+      factories.delete(view);
       if (!view.win.isDestroyed()) view.win.destroy();
       cleanup(paths.get(view));
       paths.delete(view);
@@ -161,50 +255,40 @@ function supervisor(store: string) {
     evidence("aborted", reason.slice(0, 100));
     refresh();
   }
-  function restore(reason: string) {
+  function restore(reason: string): void {
     if (!previous) return;
     if (preview || phase === "checking") abort("복구로 검증을 중지했습니다");
     clearTimeout(timer);
     const stale = active;
-    active = previous;
-    previous = undefined;
-    verified = false;
-    phase = "idle";
-    label = "이전 버전 복구";
-    failure = reason;
+    const recovered = transfer(previous);
+    router.bind(recovered);
+    recovered.restored(reason);
     drop(stale);
-    active.win.show();
-    replay();
-    evidence("rollback", reason);
   }
   function monitor(view: View) {
-    const failed = () => {
-      if (view === preview) abort("후보 창이 종료됐습니다");
-      else if (view === active && previous)
-        restore("새 창이 종료되어 이전 버전을 복구했습니다");
-    };
-    view.win.webContents.on("render-process-gone", failed);
-    view.win.on("closed", () => {
-      if (view === preview) {
-        failed();
-        return;
-      }
-      if (view !== active) return;
-      if (phase === "applying" && previous) {
-        failed();
-        return;
-      }
-      controller?.abort();
-      session.pty?.kill();
-      app.quit();
-    });
+    view.win.webContents.on("render-process-gone", () =>
+      router.host.lost(view, false),
+    );
+    view.win.on("closed", () => router.host.lost(view, true));
+  }
+  function lost(view: View, closed: boolean): void {
+    if (view === preview) {
+      abort("후보 창이 종료됐습니다");
+      return;
+    }
+    if (view !== active) return;
+    if (previous && (!closed || phase === "applying")) {
+      restore("새 창이 종료되어 이전 버전을 복구했습니다");
+      return;
+    }
+    if (closed) app.quit();
+  }
+  function show() {
+    replay();
   }
   function select(path: string) {
-    root = path;
-    buffer = "";
-    epoch++;
-    session = create();
-    failure = "";
+    lanes.move(path);
+    show();
   }
   function init(win: BrowserWindow) {
     if (win === active.win) replay();
@@ -223,7 +307,7 @@ function supervisor(store: string) {
       preview.win.show();
       refresh();
     } else if (win === active.win && phase === "applying") {
-      if (id !== target) {
+      if (id !== target || version !== target) {
         restore("실행 버전 불일치");
         return;
       }
@@ -231,7 +315,7 @@ function supervisor(store: string) {
       phase = "applied";
       label = "사용 창 검증 대기";
       evidence("activated");
-      session.memory.record(
+      own().memory.record(
         "verification",
         "버전 " + target + " 적용 · 사용자 확인 대기",
       );
@@ -239,12 +323,12 @@ function supervisor(store: string) {
     }
   }
   async function check() {
-    if (locked() || root !== home || !local || process.env.MOLT_CHECK)
+    if (locked() || !lanes.find(home) || !local || process.env.MOLT_CHECK)
       throw Error("현재 검증할 수 없습니다");
     phase = "checking";
     failure = "";
     label = "변경 확인";
-    checkedScope = scope();
+    checkedScope = homeScope();
     source = active.build;
     const job = new AbortController();
     controller = job;
@@ -269,15 +353,7 @@ function supervisor(store: string) {
       if (
         changes.some((k) =>
           [
-            "src/main/index.ts",
-            "src/main/session.ts",
-            "src/shared.ts",
-            "src/main/replay.ts",
-            "src/main/claude.ts",
-            "src/main/goal.ts",
-            "src/main/memory.ts",
-            "src/main/update.ts",
-            "src/main/build-id.ts",
+            "src/main/bootstrap.ts",
             "scripts/hook.mts",
             "package-lock.json",
             "package.json",
@@ -285,7 +361,9 @@ function supervisor(store: string) {
           ].includes(k),
         )
       )
-        throw Error("실행 관리자 또는 의존성 변경은 전체 재실행이 필요합니다");
+        throw Error(
+          "시작 코드, 훅 또는 의존성 변경은 전체 재실행이 필요합니다",
+        );
       refresh();
       await validate(
         shot.dir,
@@ -298,6 +376,18 @@ function supervisor(store: string) {
       );
       job.signal.throwIfAborted();
       const desktop = await load(join(shot.dir, "out/main"));
+      const moduleURL = pathToFileURL(
+        join(shot.dir, "out/main/manager.js"),
+      ).href;
+      const manager: typeof import("./index") = await import(
+        /* @vite-ignore */ moduleURL
+      );
+      if (
+        manager.version !== target ||
+        manager.protocol !== protocol ||
+        typeof manager.supervisor !== "function"
+      )
+        throw Error("실행 관리자 호환성 검사 실패");
       job.signal.throwIfAborted();
       if (
         desktop.build !== target ||
@@ -305,7 +395,8 @@ function supervisor(store: string) {
         fingerprint(shot.dir) !== target
       )
         throw Error("검증 도중 코드가 변경됐습니다");
-      preview = desktop.open(host, store);
+      preview = desktop.open(router.host, store);
+      factories.set(preview, manager.supervisor);
       paths.set(preview, shot.dir);
       staged = undefined;
       versions.set(preview, shot.hashes);
@@ -336,13 +427,13 @@ function supervisor(store: string) {
       label = "사용 창 확인 완료";
       target = active.build;
       evidence("confirmed");
-      session.memory.record(
+      own().memory.record(
         "verification",
         "사용자가 실행 창 " + active.build + " 동작 확인",
       );
       return;
     }
-    if (!canSwitch(session))
+    if (!lanes.safe())
       throw Error("작업과 권한 확인이 끝나면 전환할 수 있습니다");
     if (action === "rollback" && !locked()) {
       restore("");
@@ -350,18 +441,32 @@ function supervisor(store: string) {
     }
     if (action !== "activate" || !preview || phase !== "preview")
       throw Error("후보를 먼저 검증하세요");
-    if (scope() !== checkedScope || fingerprint(home) !== target) {
+    if (homeScope() !== checkedScope || fingerprint(home) !== target) {
       abort("작업 또는 코드가 변경됐습니다. 다시 검증하세요");
       return;
     }
-    const draft = drafts[scope()];
-    if (
-      draft &&
-      [...draft.goalFiles, ...draft.promptFiles].some((f) => !existsSync(f))
-    )
-      throw Error("사라진 첨부를 제거하거나 다시 선택하세요");
+    for (const lane of lanes.list) {
+      const draft = drafts[scopeKey(lane.root, lane.session.memory.task)];
+      if (
+        draft &&
+        [...draft.goalFiles, ...draft.promptFiles].some((f) => !existsSync(f))
+      )
+        throw Error("사라진 첨부를 제거하거나 다시 선택하세요 · " + lane.root);
+    }
+    const session = own();
     checkpoint(prefix + ".checkpoint.json", {
-      scope: scope(),
+      scope: homeScope(),
+      selected: current().id,
+      lanes: lanes.list.map((l) => ({
+        id: l.id,
+        root: l.root,
+        pid: l.pty?.pid,
+        task: l.session.memory.task,
+        auto: l.session.auto,
+        count: l.session.count,
+        status: l.session.status,
+        draft: drafts[scopeKey(l.root, l.session.memory.task)],
+      })),
       goal: session.memory.goal,
       auto: session.auto,
       count: session.count,
@@ -369,29 +474,74 @@ function supervisor(store: string) {
       reason: session.reason,
       source,
       target,
-      draft,
       at: new Date().toISOString(),
       handoff: session.memory.handoff(),
     });
+    const next = transfer(preview, active);
     drop(previous);
-    previous = active;
-    active = preview;
+    previous = undefined;
+    const staged = preview;
     preview = undefined;
-    phase = "applying";
-    verified = false;
-    label = "적용 중";
-    previous.win.hide();
-    timer = setTimeout(() => restore("전환 후 응답 없음"), 12000);
-    active.win.show();
-    active.win.focus();
-    replay();
+    active.win.hide();
+    try {
+      router.bind(next);
+      next.applied();
+    } catch (err) {
+      router.bind(host);
+      drop(staged);
+      active.win.show();
+      abort("실행 관리자 전환 실패: " + err);
+      replay();
+    }
   }
   const host = {
+    identity,
+    lost,
+    connect() {
+      for (const lane of lanes.list) lane.session.connect();
+    },
+    shutdown() {
+      controller?.abort();
+      for (const lane of lanes.list) lane.pty?.kill();
+      for (const path of temporary) cleanup(path);
+    },
+    restored(reason: string) {
+      label = "이전 버전 복구";
+      failure = reason;
+      active.win.show();
+      replay();
+      evidence("rollback", reason);
+    },
+    applied() {
+      phase = "applying";
+      label = "적용 중";
+      timer = setTimeout(() => {
+        if (router.host.identity === identity) restore("전환 후 응답 없음");
+      }, 12000);
+      active.win.show();
+      active.win.focus();
+      replay();
+    },
     get session() {
-      return session;
+      return current().session;
     },
     get root() {
-      return root;
+      return current().root;
+    },
+    running: () => lanes.busy().length > 0,
+    open(path: string) {
+      lanes.open(path);
+      show();
+    },
+    pick(id: number) {
+      if (lanes.current.id === id) return;
+      lanes.select(id);
+      show();
+    },
+    close(id: number) {
+      const shown = lanes.current.id === id;
+      lanes.close(id);
+      if (shown) show();
     },
     refresh,
     scope,
@@ -401,7 +551,7 @@ function supervisor(store: string) {
     update,
     locked,
     resetTerminal() {
-      buffer = "";
+      current().buffer = "";
       epoch++;
     },
     isPreview: (win: BrowserWindow) => preview?.win === win,
@@ -413,7 +563,8 @@ function supervisor(store: string) {
     },
     async start() {
       const desktop = await load(import.meta.dirname);
-      active = desktop.open(host, store);
+      active = desktop.open(router.host, store);
+      factories.set(active, supervisor);
       versions.set(active, desktop.sourceHashes);
       monitor(active);
       await active.load();
@@ -422,4 +573,3 @@ function supervisor(store: string) {
   };
   return host;
 }
-app.whenReady().then(() => supervisor(app.getPath("userData")).start());

@@ -10,7 +10,11 @@ export default defineConfig({
     },
     build: {
       rollupOptions: {
-        input: { index: "src/main/index.ts", desktop: "src/main/desktop.ts" },
+        input: {
+          index: "src/main/bootstrap.ts",
+          manager: "src/main/index.ts",
+          desktop: "src/main/desktop.ts",
+        },
       },
     },
     plugins: [externalizeDepsPlugin()],
