@@ -78,6 +78,18 @@ export class Memory {
   get goal() {
     return this.rows.findLast((r) => r.kind === "goal")?.text ?? "";
   }
+  // How the current task ended, when its last turn ended in a completion:
+  // "완료 · 검증 명령 통과", for instance. Empty while work remains, or when a
+  // later instruction reopened it.
+  get finished() {
+    const last = this.rows.findLast(
+      (r) =>
+        r.task === this.task && (r.kind === "state" || r.kind === "instruction"),
+    );
+    if (last?.kind !== "state" || !/^(완료|검증 결과 검토)/.test(last.text))
+      return "";
+    return last.text.replace(/ · (추천|자동 진행 한도).*$/, "");
+  }
   history() {
     return this.rows
       .map(

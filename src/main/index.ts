@@ -209,6 +209,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         suggest: session.suggest,
         count: session.count,
         goal: session.memory.goal,
+        finished: session.memory.finished,
         contract: session.memory.contract,
         history: session.memory.history(),
         ...view.details(),

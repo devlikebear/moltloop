@@ -133,3 +133,23 @@ test("goals without checks keep the previous behaviour", () => {
   expect(s.hook({ event: "Stop", last: "DONE: ok" })).toEqual({});
   expect(s.status).toMatch(/^완료 보고 · 검증 결과 검토/);
 });
+
+test("a goal whose last turn completed reads as finished", () => {
+  const m = new Memory(dir(), "project");
+  m.start("goal", { criteria: ["done"], checks: ["true"] });
+  m.record("instruction", "do it");
+  expect(m.finished).toBe("");
+  m.record("state", "완료 · 검증 명령 통과 · 추천 없음 · 입력 대기");
+  m.record("verification", "버전 abc 적용 · 사용자 확인 대기");
+  expect(m.finished).toBe("완료 · 검증 명령 통과");
+  // A later instruction reopens it.
+  m.record("instruction", "one more thing");
+  expect(m.finished).toBe("");
+  m.record("state", "검증 실패 · 사용자 확인 필요");
+  expect(m.finished).toBe("");
+  m.record("state", "검증 결과 검토 · 명령 통과 · 추천 프롬프트 대기");
+  expect(m.finished).toBe("검증 결과 검토 · 명령 통과");
+  // A new goal starts unfinished.
+  m.start("next");
+  expect(m.finished).toBe("");
+});

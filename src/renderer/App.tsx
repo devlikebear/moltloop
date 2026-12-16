@@ -130,6 +130,7 @@ type State = {
   suggest: boolean;
   count: number;
   goal: string;
+  finished?: string;
   contract?: { criteria: string[]; checks: string[] };
   history: string;
   installed: boolean;
@@ -257,7 +258,7 @@ function Workspace({ s }: { s: State }) {
       ? "answer"
       : step === 2
         ? "start"
-        : s.goal && !goal.trim()
+        : s.goal && !s.finished && !goal.trim()
           ? "resume"
           : "refine";
   const tone = (key: string) => (lead === key ? "primary" : "quiet");
@@ -535,10 +536,15 @@ function Workspace({ s }: { s: State }) {
             ●　CLAUDE CODE　 /　 {s.installed ? "연결 준비됨" : "설치 필요"}
           </small>
           <h1>
-            {s.goal ? "이전 작업을 이어갈까요?" : "어떤 목표를 달성할까요?"}
+            {!s.goal
+              ? "어떤 목표를 달성할까요?"
+              : s.finished
+                ? "이전 작업을 마쳤습니다 · 다음 목표를 정할까요?"
+                : "이전 작업을 이어갈까요?"}
           </h1>
           {s.goal && (
-            <article>
+            <article data-finished={s.finished ? "" : undefined}>
+              {s.finished && <em className="done">✓ {s.finished}</em>}
               <b>
                 {
                   s.goal.split(

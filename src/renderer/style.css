@@ -541,3 +541,16 @@ main > section > .refine {
   flex-shrink: 0;
   gap: 8px;
 }
+article[data-finished] {
+  flex-wrap: wrap;
+}
+article .done {
+  flex-basis: 100%;
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 650;
+  color: #106a50;
+}
+article[data-finished] b {
+  color: #42594f;
+}
