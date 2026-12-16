@@ -1,10 +1,82 @@
 import { createRoot } from "react-dom/client";
-import { useState, useEffect, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  type DragEvent,
+  type ClipboardEvent,
+} from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
-const { act, listen, resize, input } = window.loop;
+const { act, listen, resize, input, pick, paste, pathOf } = window.loop;
+const name = (p: string) => p.split("/").pop()!;
+const image = (p: string) => /\.(png|jpe?g|gif|webp|heic|svg)$/i.test(p);
+// Multiple attachments for one input: native picker, drag and drop, and
+// clipboard paste (pasted images are saved by the main process).
+function useFiles() {
+  const [list, set] = useState<string[]>([]);
+  const [over, hover] = useState(false);
+  const add = (paths: string[]) =>
+    set((old) => [...new Set([...old, ...paths.filter(Boolean)])]);
+  const take = async (items: File[]) =>
+    add(
+      await Promise.all(
+        items.map(
+          (f) => pathOf(f) || (f.type.startsWith("image/") ? paste(f) : ""),
+        ),
+      ),
+    );
+  return {
+    list,
+    clear: () => set([]),
+    remove: (p: string) => set((old) => old.filter((x) => x !== p)),
+    browse: async () => add(await pick()),
+    zone: {
+      "data-over": over || undefined,
+      onDragOver: (e: DragEvent) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          hover(true);
+        }
+      },
+      onDragLeave: () => hover(false),
+      onDrop: (e: DragEvent) => {
+        e.preventDefault();
+        hover(false);
+        take(Array.from(e.dataTransfer.files));
+      },
+    },
+    onPaste: (e: ClipboardEvent) => {
+      const items = Array.from(e.clipboardData.files);
+      if (items.length) {
+        e.preventDefault();
+        take(items);
+      }
+    },
+  };
+}
+type Files = ReturnType<typeof useFiles>;
+function Chips({ files, disabled }: { files: Files; disabled?: boolean }) {
+  if (!files.list.length) return null;
+  return (
+    <ul className="chips">
+      {files.list.map((p) => (
+        <li key={p} title={p}>
+          {image(p) ? "▣" : "▤"} {name(p)}
+          <button
+            aria-label={name(p) + " 첨부 삭제"}
+            disabled={disabled}
+            onClick={() => files.remove(p)}
+          >
+            ×
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
 type State = {
   root: string;
   status: string;
@@ -28,6 +100,8 @@ function App() {
     [note, save] = useState(""),
     [tab, show] = useState(""),
     [copied, copy] = useState(false);
+  const goalFiles = useFiles(),
+    promptFiles = useFiles();
   const div = useRef<HTMLDivElement>(null),
     term = useRef<Terminal>(null),
     fit = useRef<FitAddon>(null);
@@ -63,13 +137,17 @@ function App() {
   }, [s?.active]);
   const start = (mode: string) => {
     term.current?.reset();
-    act(mode, goal);
-    write("");
+    act(mode, goal, mode === "start" ? goalFiles.list : []);
+    if (mode === "start") {
+      write("");
+      goalFiles.clear();
+    }
   };
   function send(now: boolean) {
-    if (message.trim()) {
-      act(now ? "now" : "send", message);
+    if (message.trim() || promptFiles.list.length) {
+      act(now ? "now" : "send", message, promptFiles.list);
       msg("");
+      promptFiles.clear();
     }
   }
   const toggle = (name: string) => show(tab === name ? "" : name);
@@ -119,17 +197,26 @@ function App() {
               </button>
             </article>
           )}
-          <div className="composer">
+          <div className="composer" {...goalFiles.zone}>
             <textarea
-              placeholder="목표와 완료 조건을 입력하세요"
+              placeholder="목표와 완료 조건을 입력하세요 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
               value={goal}
               onChange={(e) => write(e.target.value)}
+              onPaste={goalFiles.onPaste}
             />
+            <Chips files={goalFiles} />
             <footer>
+              <button onClick={goalFiles.browse} title="이미지 또는 파일 첨부">
+                ＋ 첨부
+              </button>
               <span>Claude Code　·　자동 이어가기</span>
               <button
                 className="primary"
-                disabled={s.busy || !goal.trim() || !s.installed}
+                disabled={
+                  s.busy ||
+                  !(goal.trim() || goalFiles.list.length) ||
+                  !s.installed
+                }
                 onClick={() => start("start")}
               >
                 새 목표 시작　↗
@@ -172,11 +259,16 @@ function App() {
           ))}
         </nav>
         <div className="terminal" ref={div} />
-        <footer>
+        <Chips files={promptFiles} />
+        <footer {...promptFiles.zone}>
+          <button onClick={promptFiles.browse} title="이미지 또는 파일 첨부">
+            ＋
+          </button>
           <input
             value={message}
             placeholder="추가 지시 또는 /명령어"
             onChange={(e) => msg(e.target.value)}
+            onPaste={promptFiles.onPaste}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.nativeEvent.isComposing)
                 send(e.metaKey);

@@ -179,3 +179,37 @@ pre {
   max-height: 55vh;
   overflow: auto;
 }
+.composer footer span {
+  flex: 1;
+}
+[data-over] {
+  outline: 2px dashed #106a50;
+  outline-offset: 3px;
+  background: #f0f7f2;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 10px;
+}
+.chips li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  padding: 3px 4px 3px 10px;
+  font-size: 13px;
+  background: #e8eee9;
+  border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chips button {
+  background: transparent;
+  padding: 2px 7px;
+  border-radius: 999px;
+}

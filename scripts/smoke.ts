@@ -34,10 +34,14 @@ function run(name,data){
 const context=run('SessionStart',{}).hookSpecificOutput.additionalContext
 if(process.argv.at(-1).startsWith('Resume')&&!context.includes('verified smoke goal'))throw Error('missing progress')
 if(!context.includes('smoke goal'))throw Error('missing context')
+require('node:fs').writeFileSync('context.txt',context)
 run('UserPromptSubmit',{prompt:'smoke goal'})
 if(run('Stop',{last_assistant_message:'partial'}).decision!=='block')throw Error('no continuation')
 process.stdin.setRawMode(true)
+let typed=''
 process.stdin.on('data',chunk=>{
+ typed+=chunk
+ require('node:fs').writeFileSync('typed.txt',typed)
  if(chunk.includes(19))run('Stop',{last_assistant_message:'DONE: verified smoke goal'})
 })
 `,
@@ -60,13 +64,82 @@ try {
   const click = (s: string) =>
     p.getByRole("button", { name: s }).first().click();
   if (!live) {
+    const shot = join(dir, "shot one.png"),
+      spec = join(dir, "spec.md");
+    writeFileSync(shot, "png");
+    writeFileSync(spec, "# spec");
+    await instance.evaluate(
+      ({ dialog }, list) => {
+        dialog.showOpenDialogSync = (() => list) as any;
+      },
+      [shot, spec],
+    );
     await p.locator(".composer textarea").fill("smoke goal");
+    await click("＋ 첨부");
+    await p.locator(".chips li").nth(1).waitFor();
+    // Paste a clipboard image that has no file path.
+    await p.locator(".composer textarea").evaluate((el) => {
+      const data = new DataTransfer();
+      data.items.add(
+        new File([new Uint8Array([137, 80, 78, 71])], "image.png", {
+          type: "image/png",
+        }),
+      );
+      el.dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData: data,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await p.locator(".chips li").nth(2).waitFor();
+    await p.screenshot({ path: join(dir, "attach.png") });
+    await p.getByRole("button", { name: "spec.md 첨부 삭제" }).click();
+    assert.equal(await p.locator(".chips li").count(), 2);
+    // Drop real files (path-backed File objects, as Finder provides).
+    const dropped = join(dir, "dropped.txt");
+    writeFileSync(dropped, "drop");
+    const picker = await p.evaluateHandle(() => {
+      const el = document.createElement("input");
+      el.type = "file";
+      el.multiple = true;
+      document.body.append(el);
+      return el;
+    });
+    await picker.asElement()!.setInputFiles([dropped, shot]);
+    await p.locator(".composer").evaluate((zone, el) => {
+      const data = new DataTransfer();
+      for (const f of Array.from((el as HTMLInputElement).files!)) data.items.add(f);
+      for (const type of ["dragover", "drop"])
+        zone.dispatchEvent(
+          new DragEvent(type, {
+            dataTransfer: data,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      (el as HTMLInputElement).remove();
+    }, picker);
+    await p.locator(".chips li", { hasText: "dropped.txt" }).waitFor();
+    assert.equal(await p.locator(".chips li").count(), 3);
+    await p.getByRole("button", { name: "dropped.txt 첨부 삭제" }).click();
     await p.screenshot({ path: join(dir, "home.png") });
     await click("새 목표");
     await p.getByText(/후속 지시/).waitFor();
+    const context = readFileSync(join(dir, "context.txt"), "utf8");
+    assert.ok(context.includes(JSON.stringify(shot).slice(1, -1)), context);
+    assert.match(context, /paste-[0-9a-f]{16}\.png/);
+    assert.ok(!context.includes("spec.md"));
     await p.getByPlaceholder(/추가 지시/).fill("check");
+    await p.getByRole("button", { name: "＋", exact: true }).click();
+    await p.locator(".chips li").nth(1).waitFor();
     await click("즉시 전송");
     await p.getByText(/검증 결과 검토/).waitFor();
+    const typed = readFileSync(join(dir, "typed.txt"), "utf8");
+    assert.ok(typed.includes("check (Attached files"), typed);
+    assert.ok(typed.includes(JSON.stringify([shot, spec])), typed);
+    assert.equal(await p.locator(".chips li").count(), 0);
     await click("종료");
     await p.getByText(/이전 작업/).waitFor();
     await click("기억 보기");

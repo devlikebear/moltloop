@@ -7,6 +7,7 @@ import { Memory } from "./memory";
 import { binary, propose } from "./claude";
 import { Promotion } from "./promote";
 import { evaluate } from "./replay";
+import { compose, files, saveImage } from "./attach";
 app.whenReady().then(() => {
   const win = new BrowserWindow({
     width: 1060,
@@ -105,9 +106,20 @@ app.whenReady().then(() => {
       busy = false;
     }
   }
-  ipcMain.handle("act", async (_, name: string, text = "") => {
+  ipcMain.handle(
+    "pick",
+    () =>
+      dialog.showOpenDialogSync(win, {
+        properties: ["openFile", "multiSelections"],
+      }) ?? [],
+  );
+  ipcMain.handle("paste", (_, bytes: Uint8Array, type: string) =>
+    saveImage(join(store, "attachments"), bytes, type),
+  );
+  ipcMain.handle("act", async (_, name: string, raw = "", paths?: string[]) => {
     try {
       error = "";
+      const text = compose(raw, files(paths));
       switch (name) {
         case "folder":
           if (!session.pty && !busy) {
