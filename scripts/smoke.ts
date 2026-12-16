@@ -206,10 +206,13 @@ try {
     await p.getByRole("button", { name: "＋", exact: true }).click();
     await p.locator(".chips li").nth(1).waitFor();
     await click("즉시 전송");
-    await view.getByText(/검증 결과 검토.*명령 통과.*추천 프롬프트 대기/).waitFor();
+    await view.getByText(/완료 · 검증 명령 통과 · 추천 프롬프트 대기/).waitFor();
     // After a verified turn Moltloop places and submits Claude's suggestion.
     await p.waitForFunction(
-      () => document.body.innerText.includes("추천 프롬프트 없음"),
+      () =>
+        document.body.innerText.includes(
+          "완료 · 검증 명령 통과 · 추천 없음 · 입력 대기",
+        ),
       undefined,
       { timeout: 30000 },
     );

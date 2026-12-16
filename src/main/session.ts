@@ -116,7 +116,11 @@ export class Session {
       if (!this.live(term) || !this.suggest) return this.cancel();
       if (tries >= Session.offerTries) {
         this.cancel();
-        this.status = "추천 프롬프트 없음 · 입력 대기";
+        // Keep the outcome in view: the work is done, only the
+        // unattended next step is missing.
+        this.status =
+          this.status.replace(/ · 추천 프롬프트 대기$/, "") +
+          " · 추천 없음 · 입력 대기";
         this.refresh();
         return;
       }
@@ -321,9 +325,11 @@ export class Session {
     this.status = {
       paused: this.auto ? "자동 진행 한도 · 입력 대기" : "일시 정지",
       blocked: "사용자 확인 필요",
-      review:
-        "검증 결과 검토" +
-        (this.memory.contract.checks.length ? " · 명령 통과" : ""),
+      // With agreed checks, Moltloop verified the DONE itself; without them
+      // only Claude's report backs it.
+      review: this.memory.contract.checks.length
+        ? "완료 · 검증 명령 통과"
+        : "완료 보고 · 검증 결과 검토",
     }[action];
     this.reason =
       action === "blocked"

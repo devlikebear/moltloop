@@ -95,7 +95,7 @@ test("DONE is accepted only after the agreed checks pass", async () => {
   expect(s.running).toBe(true);
   expect(await pending).toEqual({});
   expect(s.running).toBe(false);
-  expect(s.status).toMatch(/^검증 결과 검토.* · 명령 통과$/);
+  expect(s.status).toBe("완료 · 검증 명령 통과");
   expect(s.memory.history()).toContain("검증 통과");
 });
 
@@ -131,6 +131,5 @@ test("cancelling the Stop hook stops the running check", async () => {
 test("goals without checks keep the previous behaviour", () => {
   const s = session([]);
   expect(s.hook({ event: "Stop", last: "DONE: ok" })).toEqual({});
-  expect(s.status).toMatch(/^검증 결과 검토/);
-  expect(s.status).not.toContain("명령 통과");
+  expect(s.status).toMatch(/^완료 보고 · 검증 결과 검토/);
 });
