@@ -505,31 +505,31 @@ main > section > * {
 main > section h1 {
   margin: 10px 0 18px;
 }
-main > section:not([data-step="0"]) h1,
-main > section:not([data-step="0"]) > p {
+main > section:not([data-step="0"]):not([data-step="1"]) h1,
+main > section:not([data-step="0"]):not([data-step="1"]) > p {
   display: none;
 }
-main > section:not([data-step="0"]) .composer,
-main > section:not([data-step="0"]) .contract,
-main > section:not([data-step="0"]) .refine {
+main > section:not([data-step="0"]):not([data-step="1"]) .composer,
+main > section:not([data-step="0"]):not([data-step="1"]) .contract,
+main > section:not([data-step="0"]):not([data-step="1"]) .refine {
   margin: 8px 0;
 }
-main > section:not([data-step="0"]) > small {
+main > section:not([data-step="0"]):not([data-step="1"]) > small {
   display: none;
 }
-main > section:not([data-step="0"]) .composer {
+main > section:not([data-step="0"]):not([data-step="1"]) .composer {
   padding: 12px 16px;
 }
-main > section:not([data-step="0"]) .composer textarea {
+main > section:not([data-step="0"]):not([data-step="1"]) .composer textarea {
   height: 84px;
 }
-main > section:not([data-step="0"]) .contract {
+main > section:not([data-step="0"]):not([data-step="1"]) .contract {
   padding: 10px 16px;
 }
-main > section:not([data-step="0"]) .contract textarea {
+main > section:not([data-step="0"]):not([data-step="1"]) .contract textarea {
   height: 60px;
 }
-main > section:not([data-step="0"]) {
+main > section:not([data-step="0"]):not([data-step="1"]) {
   padding-top: 4px;
   padding-bottom: 12px;
 }
@@ -555,4 +555,74 @@ article .done {
 }
 article[data-finished] b {
   color: #42594f;
+}
+/* The project folder a goal runs in, chosen before the goal. */
+.project {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  background: white;
+  border: 1px solid #d8e3db;
+  border-radius: 18px;
+  padding: 14px 18px;
+  margin: 14px 0;
+}
+.project > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.project small,
+.project .name {
+  white-space: nowrap;
+}
+.project .name {
+  font-weight: 650;
+  font-size: 17px;
+}
+.project code {
+  font:
+    13px Menlo,
+    monospace;
+  color: #60776c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex-basis: 100%;
+}
+.project ul::before {
+  content: "최근";
+  font-size: 13px;
+  color: #6a8579;
+  align-self: center;
+  margin-right: 4px;
+}
+.project ul button {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+/* Once the goal is being refined the project card gives its room to the
+   conversation; the composer footer keeps naming the folder. */
+main > section:not([data-step="0"]):not([data-step="1"]) .project {
+  display: none;
+}
+.composer footer .where {
+  display: none;
+  flex: none;
+  font-weight: 650;
+  color: #19362e;
+}
+main > section:not([data-step="0"]):not([data-step="1"]) .composer .where {
+  display: inline;
 }

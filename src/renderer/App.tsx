@@ -12,7 +12,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./style.css";
 import { matchBuild, type Draft, type Turn } from "../shared";
 const { act: invoke, listen, resize, input, pick, paste, pathOf } = window.loop;
-const name = (p: string) => p.split("/").pop()!;
+const name = (p: string) => p.split("/").pop() || p;
 // ipcRenderer.invoke wraps main-process errors; keep only the message.
 const reason = (e: unknown) =>
   String(e).replace(
@@ -106,6 +106,9 @@ type Lane = {
 };
 type State = {
   lanes: Lane[];
+  recent: string[];
+  chosen: boolean;
+  user: string;
   changed: string[];
   autoCheck: boolean;
   build: string;
@@ -141,9 +144,10 @@ type State = {
   undo: boolean;
   home: boolean;
 };
-// The goal flow: write a goal, refine it with Claude, agree on completion
-// and verification terms, then run. One stage is current at a time.
-const STEPS = ["목표 입력", "구체화", "조건 합의", "실행 중"];
+// The goal flow: choose the project folder, write a goal, refine it with
+// Claude, agree on completion and verification terms, then run. One stage
+// is current at a time.
+const STEPS = ["프로젝트 선택", "목표 입력", "구체화", "조건 합의", "실행 중"];
 function Steps({ step }: { step: number }) {
   return (
     <ol className="steps" aria-label="진행 단계">
@@ -237,17 +241,28 @@ function Workspace({ s }: { s: State }) {
   const agreed = list(criteria).length > 0,
     ready = !!chat.at(-1)?.ready;
   const step = s.active
-    ? 3
-    : thinking || (chat.length > 0 && !ready)
-      ? 1
-      : agreed || ready
+    ? 4
+    : !s.chosen
+      ? 0
+      : thinking || (chat.length > 0 && !ready)
         ? 2
-        : 0;
+        : agreed || ready
+          ? 3
+          : 1;
+  const tilde = (p: string) =>
+    s.user && (p === s.user || p.startsWith(s.user + "/"))
+      ? "~" + p.slice(s.user.length)
+      : p;
+  // Recent projects not already open in this or another lane.
+  const others = (s.recent ?? [])
+    .filter((p) => !s.lanes.some((l) => l.root === p))
+    .slice(0, 5);
   const canStart = !(
     s.busy ||
     pending ||
     thinking ||
     s.preview ||
+    !s.chosen ||
     !(goal.trim() || goalFiles.list.length) ||
     !agreed ||
     !s.installed
@@ -258,16 +273,19 @@ function Workspace({ s }: { s: State }) {
     !pending &&
     !s.preview &&
     s.installed &&
+    s.chosen &&
     !!goal.trim();
   // Exactly one primary action per stage.
   const lead =
-    step === 1
-      ? "answer"
+    step === 0
+      ? "folder"
       : step === 2
-        ? "start"
-        : s.goal && !s.finished && !goal.trim()
-          ? "resume"
-          : "refine";
+        ? "answer"
+        : step === 3
+          ? "start"
+          : s.goal && !s.finished && !goal.trim()
+            ? "resume"
+            : "refine";
   const tone = (key: string) => (lead === key ? "primary" : "quiet");
   useEffect(() => {
     if (!tab) return;
@@ -397,10 +415,10 @@ function Workspace({ s }: { s: State }) {
         </h2>
         <button
           disabled={s?.active || s?.busy}
-          title={s?.root}
+          title={s.chosen ? s.root : "프로젝트 폴더를 선택하세요"}
           onClick={() => act("folder")}
         >
-          ▱　{s?.root.split("/").pop()}　⌄
+          ▱　{s.chosen ? name(s.root) : "폴더 선택"}　⌄
         </button>
         <span className="spacer" />
         {s?.home && (
@@ -545,13 +563,52 @@ function Workspace({ s }: { s: State }) {
             ●　CLAUDE CODE　 /　 {s.installed ? "연결 준비됨" : "설치 필요"}
           </small>
           <h1>
-            {!s.goal
-              ? "어떤 목표를 달성할까요?"
-              : s.finished
-                ? "이전 작업을 마쳤습니다 · 다음 목표를 정할까요?"
-                : "이전 작업을 이어갈까요?"}
+            {!s.chosen
+              ? "어느 프로젝트에서 작업할까요?"
+              : !s.goal
+                ? "어떤 목표를 달성할까요?"
+                : s.finished
+                  ? "이전 작업을 마쳤습니다 · 다음 목표를 정할까요?"
+                  : "이전 작업을 이어갈까요?"}
           </h1>
-          {s.goal && (
+          <div className="project" aria-label="프로젝트 폴더">
+            <div>
+              <small>프로젝트</small>
+              {s.chosen ? (
+                <>
+                  <span className="name">{name(s.root)}</span>
+                  <code title={s.root}>{tilde(s.root)}</code>
+                </>
+              ) : (
+                <span className="name">아직 고르지 않았습니다</span>
+              )}
+            </div>
+            <button
+              className={tone("folder")}
+              disabled={pending || thinking || s.busy || s.preview}
+              title="Claude Code가 작업할 폴더를 고릅니다"
+              onClick={() => act("folder")}
+            >
+              {s.chosen ? "다른 폴더…" : "폴더 선택…"}
+            </button>
+            {others.length > 0 && (
+              <ul aria-label="최근 프로젝트">
+                {others.map((p) => (
+                  <li key={p}>
+                    <button
+                      className="quiet"
+                      title={p}
+                      disabled={pending || thinking || s.busy || s.preview}
+                      onClick={() => act("folder", p)}
+                    >
+                      {name(p)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {s.chosen && s.goal && (
             <article data-finished={s.finished ? "" : undefined}>
               {s.finished && <em className="done">✓ {s.finished}</em>}
               <b>
@@ -563,186 +620,195 @@ function Workspace({ s }: { s: State }) {
               </b>
               <button
                 className={lead === "resume" ? "primary" : undefined}
-                disabled={s.busy}
+                disabled={s.busy || !s.chosen}
                 onClick={() => start("resume")}
               >
                 이어서 실행　→
               </button>
             </article>
           )}
-          <div
-            className="composer"
-            data-refining={chat.length > 0 || undefined}
-            {...goalFiles.zone}
-          >
-            <textarea
-              aria-label="목표"
-              placeholder="목표를 입력하세요 · Enter 전송, Shift+Enter 줄바꿈 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
-              readOnly={pending || thinking}
-              value={goal}
-              onChange={(e) => write(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key !== "Enter" ||
-                  e.shiftKey ||
-                  e.nativeEvent.isComposing
-                )
-                  return;
-                // Enter sends: start once terms are agreed, otherwise
-                // begin refining the goal with Claude.
-                e.preventDefault();
-                if (canStart) start("start");
-                else if (!chat.length && canRefine) ask(goal);
-              }}
-              onPaste={goalFiles.onPaste}
-            />
-            <Chips disabled={pending} files={goalFiles} />
-            <footer>
-              <button
-                className="quiet"
-                disabled={!enabled || pending}
-                onClick={goalFiles.browse}
-                title="이미지 또는 파일 첨부"
+          {s.chosen && (
+            <>
+              <div
+                className="composer"
+                data-refining={chat.length > 0 || undefined}
+                {...goalFiles.zone}
               >
-                ＋ 첨부
-              </button>
-              <span>
-                {!list(criteria).length
-                  ? "완료 조건을 정해야 시작합니다"
-                  : list(checks).length
-                    ? "검증 명령 통과 시 완료"
-                    : "검증 명령 없음 · Claude 보고로 완료"}
-              </span>
-              {!chat.length && (
-                <button
-                  className={tone("refine")}
-                  title="Claude가 프로젝트를 살펴보고 질문하며 목표와 완료 조건을 함께 다듬습니다"
-                  disabled={!canRefine}
-                  onClick={() => ask(goal)}
-                >
-                  AI와 구체화　✦
-                </button>
-              )}
-              <button
-                className={tone("start")}
-                disabled={!canStart}
-                title={
-                  list(criteria).length
-                    ? ""
-                    : "완료 조건을 하나 이상 정해야 시작할 수 있습니다"
-                }
-                onClick={() => start("start")}
-              >
-                새 목표 시작　↗
-              </button>
-            </footer>
-          </div>
-          <div className="contract" aria-label="완료 조건과 검증 조건">
-            <label>
-              <span>
-                완료 조건 <small>한 줄에 하나 · 필수</small>
-              </span>
-              <textarea
-                placeholder="끝났다고 볼 결과를 적으세요 · AI와 구체화로 함께 정할 수 있습니다"
-                readOnly={pending || thinking}
-                value={criteria}
-                onChange={(e) => setCriteria(e.target.value)}
-              />
-            </label>
-            <label>
-              <span>
-                검증 명령{" "}
-                <small>DONE 뒤 Moltloop가 실행 · 모두 통과해야 완료</small>
-              </span>
-              <textarea
-                placeholder="npm test"
-                spellCheck={false}
-                readOnly={pending || thinking}
-                value={checks}
-                onChange={(e) => setChecks(e.target.value)}
-              />
-            </label>
-            <label>
-              <span>
-                사전 허용 명령{" "}
-                <small>권한 확인 없이 실행</small>
-              </span>
-              <textarea
-                placeholder="Bash(npm i -D electron-builder)"
-                title="이 목표에 필요한 명령을 시작 전에 허용해 권한 확인이나 자동 모드 차단으로 멈추지 않게 합니다. Claude Code 권한 규칙 형식으로 한 줄에 하나씩 적습니다. Bash 전체를 여는 규칙은 쓸 수 없습니다"
-                spellCheck={false}
-                readOnly={pending || thinking}
-                value={allow}
-                onChange={(e) => setAllow(e.target.value)}
-              />
-            </label>
-          </div>
-          {(chat.length > 0 || thinking) && (
-            <div className="refine" aria-label="목표 구체화 대화">
-              <ol ref={log}>
-                {chat.map((t, i) => (
-                  <li key={i} data-role={t.role}>
-                    <small>{t.role === "user" ? "나" : "Claude"}</small>
-                    {t.text}
-                    {t.ready && i === chat.length - 1 && (
-                      <em>
-                        목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건, 검증
-                        명령, 사전 허용 명령을 확인하고 새 목표 시작을 누르세요
-                      </em>
+                <textarea
+                  aria-label="목표"
+                  placeholder="목표를 입력하세요 · Enter 전송, Shift+Enter 줄바꿈 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
+                  readOnly={pending || thinking}
+                  value={goal}
+                  onChange={(e) => write(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key !== "Enter" ||
+                      e.shiftKey ||
+                      e.nativeEvent.isComposing
+                    )
+                      return;
+                    // Enter sends: start once terms are agreed, otherwise
+                    // begin refining the goal with Claude.
+                    e.preventDefault();
+                    if (canStart) start("start");
+                    else if (!chat.length && canRefine) ask(goal);
+                  }}
+                  onPaste={goalFiles.onPaste}
+                />
+                <Chips disabled={pending} files={goalFiles} />
+                <footer>
+                  <button
+                    className="quiet"
+                    disabled={!enabled || pending}
+                    onClick={goalFiles.browse}
+                    title="이미지 또는 파일 첨부"
+                  >
+                    ＋ 첨부
+                  </button>
+                  <span className="where" title={s.root}>
+                    ▱ {name(s.root)}
+                  </span>
+                  <span>
+                    {!list(criteria).length
+                      ? "완료 조건을 정해야 시작합니다"
+                      : list(checks).length
+                        ? "검증 명령 통과 시 완료"
+                        : "검증 명령 없음 · Claude 보고로 완료"}
+                  </span>
+                  {!chat.length && (
+                    <button
+                      className={tone("refine")}
+                      title="Claude가 프로젝트를 살펴보고 질문하며 목표와 완료 조건을 함께 다듬습니다"
+                      disabled={!canRefine}
+                      onClick={() => ask(goal)}
+                    >
+                      AI와 구체화　✦
+                    </button>
+                  )}
+                  <button
+                    className={tone("start")}
+                    disabled={!canStart}
+                    title={
+                      list(criteria).length
+                        ? ""
+                        : "완료 조건을 하나 이상 정해야 시작할 수 있습니다"
+                    }
+                    onClick={() => start("start")}
+                  >
+                    새 목표 시작　↗
+                  </button>
+                </footer>
+              </div>
+              <div className="contract" aria-label="완료 조건과 검증 조건">
+                <label>
+                  <span>
+                    완료 조건 <small>한 줄에 하나 · 필수</small>
+                  </span>
+                  <textarea
+                    placeholder="끝났다고 볼 결과를 적으세요 · AI와 구체화로 함께 정할 수 있습니다"
+                    readOnly={pending || thinking}
+                    value={criteria}
+                    onChange={(e) => setCriteria(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>
+                    검증 명령{" "}
+                    <small>DONE 뒤 Moltloop가 실행 · 모두 통과해야 완료</small>
+                  </span>
+                  <textarea
+                    placeholder="npm test"
+                    spellCheck={false}
+                    readOnly={pending || thinking}
+                    value={checks}
+                    onChange={(e) => setChecks(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>
+                    사전 허용 명령 <small>권한 확인 없이 실행</small>
+                  </span>
+                  <textarea
+                    placeholder="Bash(npm i -D electron-builder)"
+                    title="이 목표에 필요한 명령을 시작 전에 허용해 권한 확인이나 자동 모드 차단으로 멈추지 않게 합니다. Claude Code 권한 규칙 형식으로 한 줄에 하나씩 적습니다. Bash 전체를 여는 규칙은 쓸 수 없습니다"
+                    spellCheck={false}
+                    readOnly={pending || thinking}
+                    value={allow}
+                    onChange={(e) => setAllow(e.target.value)}
+                  />
+                </label>
+              </div>
+              {(chat.length > 0 || thinking) && (
+                <div className="refine" aria-label="목표 구체화 대화">
+                  <ol ref={log}>
+                    {chat.map((t, i) => (
+                      <li key={i} data-role={t.role}>
+                        <small>{t.role === "user" ? "나" : "Claude"}</small>
+                        {t.text}
+                        {t.ready && i === chat.length - 1 && (
+                          <em>
+                            목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건,
+                            검증 명령, 사전 허용 명령을 확인하고 새 목표 시작을
+                            누르세요
+                          </em>
+                        )}
+                      </li>
+                    ))}
+                    {thinking && (
+                      <li data-role="ai" className="thinking">
+                        <small>Claude</small>
+                        프로젝트를 살펴보며 목표를 다듬는 중…
+                        <button
+                          className="quiet"
+                          onClick={() => window.loop.refineCancel()}
+                        >
+                          취소
+                        </button>
+                      </li>
                     )}
-                  </li>
-                ))}
-                {thinking && (
-                  <li data-role="ai" className="thinking">
-                    <small>Claude</small>
-                    프로젝트를 살펴보며 목표를 다듬는 중…
+                  </ol>
+                  <footer>
+                    <input
+                      aria-label="구체화 답변"
+                      placeholder="답변하거나 바꿀 점을 적으세요 · Enter 전송"
+                      readOnly={thinking}
+                      value={answer}
+                      onChange={(e) => setAnswer(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          ask(answer);
+                        }
+                      }}
+                    />
+                    <button
+                      className={tone("answer")}
+                      disabled={!refinable || thinking || !answer.trim()}
+                      onClick={() => ask(answer)}
+                    >
+                      답변 보내기
+                    </button>
                     <button
                       className="quiet"
-                      onClick={() => window.loop.refineCancel()}
+                      disabled={thinking}
+                      title="대화를 지웁니다. 입력창의 목표는 그대로 둡니다"
+                      onClick={() => {
+                        setChat([]);
+                        setAnswer("");
+                      }}
                     >
-                      취소
+                      대화 지우기
                     </button>
-                  </li>
-                )}
-              </ol>
-              <footer>
-                <input
-                  aria-label="구체화 답변"
-                  placeholder="답변하거나 바꿀 점을 적으세요 · Enter 전송"
-                  readOnly={thinking}
-                  value={answer}
-                  onChange={(e) => setAnswer(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      ask(answer);
-                    }
-                  }}
-                />
-                <button
-                  className={tone("answer")}
-                  disabled={!refinable || thinking || !answer.trim()}
-                  onClick={() => ask(answer)}
-                >
-                  답변 보내기
-                </button>
-                <button
-                  className="quiet"
-                  disabled={thinking}
-                  title="대화를 지웁니다. 입력창의 목표는 그대로 둡니다"
-                  onClick={() => {
-                    setChat([]);
-                    setAnswer("");
-                  }}
-                >
-                  대화 지우기
-                </button>
-              </footer>
-            </div>
+                  </footer>
+                </div>
+              )}
+            </>
           )}
           <p>
-            이 폴더에서 Claude Code를 실행합니다. 프로젝트의 최근 기억을 함께
-            전달합니다.
+            {s.chosen
+              ? tilde(s.root) +
+                "에서 Claude Code를 실행합니다. 프로젝트의 최근 기억을 함께 전달합니다."
+              : "고른 폴더에서 Claude Code가 실제 권한으로 실행됩니다. 처음 여는 폴더는 신뢰 여부를 직접 선택합니다."}
           </p>
         </section>
       )}

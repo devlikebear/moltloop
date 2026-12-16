@@ -1,6 +1,6 @@
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { mkdtempSync, rmdirSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, type IPty } from "node-pty";
 import { binary } from "./claude";
 import { Memory } from "./memory";
@@ -225,10 +225,10 @@ export class Session {
   hook(
     e: {
       event: string;
-    prompt?: string;
-    last?: string;
-    notice?: string;
-    tool?: string;
+      prompt?: string;
+      last?: string;
+      notice?: string;
+      tool?: string;
       error?: string;
       background?: number;
     },
@@ -383,7 +383,8 @@ export class Session {
     this.running = true;
     try {
       const results = await verify(this.root, checks, job.signal, (c, i) => {
-        this.status = "검증 중 · " + c + " (" + (i + 1) + "/" + checks.length + ")";
+        this.status =
+          "검증 중 · " + c + " (" + (i + 1) + "/" + checks.length + ")";
         this.refresh();
       });
       if (job.signal.aborted) {
@@ -425,7 +426,11 @@ export class Session {
     if (!binary || this.pty)
       throw Error("Claude 설치 또는 실행 상태를 확인하세요");
     const dir = mkdtempSync("/tmp/molt-"),
-      path = join(dir, "events");
+      path = join(dir, "events"),
+      // The hook runs from this session's private folder, not the folder the
+      // app was started in: a packaged app starts in "/" and has no scripts.
+      hook = join(dir, "hook.mts");
+    writeFileSync(hook, __HOOK_SOURCE__, { mode: 0o600 });
     const channel = this.channel;
     const server = createServer((socket) => {
       let data = "";
@@ -453,7 +458,7 @@ export class Session {
       "ELECTRON_RUN_AS_NODE=1 " +
       quote(process.execPath) +
       " --experimental-strip-types " +
-      quote(join(process.cwd(), "scripts/hook.mts")) +
+      quote(hook) +
       " " +
       quote(path);
     this.halt();
@@ -470,7 +475,7 @@ export class Session {
     const cleanup = () =>
       server.close(() => {
         try {
-          rmdirSync(dir);
+          rmSync(dir, { recursive: true, force: true });
         } catch {}
       });
     try {

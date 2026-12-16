@@ -1,11 +1,13 @@
 import { app, type BrowserWindow } from "electron";
 import { join } from "node:path";
+import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { realpathSync, existsSync, appendFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { Memory } from "./memory";
 import { Session } from "./session";
 import { Lanes } from "./lanes";
+import { recent, remember, usable } from "./recent";
 import { snapshot, checkpoint, readJSON, validate } from "./update";
 import { fingerprint } from "./build-id";
 import { scopeKey, type Draft } from "../shared";
@@ -41,6 +43,14 @@ async function load(dir: string): Promise<typeof Desktop> {
 export function supervisor(store: string, router: Router, saved?: Transfer) {
   const home = realpathSync(process.cwd());
   const local = existsSync(join(home, "electron.vite.config.ts"));
+  // Started from a project folder (npm run dev), that folder is the choice.
+  // Started from Finder the process folder is "/", so open the last chosen
+  // project, or the home folder until the person picks one.
+  let folders = usable(home) ? remember(store, home) : recent(store);
+  const first = usable(home) ? home : (folders[0] ?? homedir());
+  function choose(path: string) {
+    folders = remember(store, path);
+  }
   const prefix = join(
     store,
     "loop-" + createHash("sha256").update(home).digest("hex").slice(0, 16),
@@ -122,7 +132,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   const identity = Symbol();
   const lanes: Lanes<ReturnType<typeof create>> = new Lanes(
     create,
-    home,
+    first,
     saved,
   );
   if (saved)
@@ -196,6 +206,9 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       const reviewing = view === preview;
       view.win.webContents.send("state", {
         root,
+        recent: folders,
+        chosen: folders.includes(root),
+        user: homedir(),
         lanes: list,
         replay: replaying ? buffer : undefined,
         scope: scope(),
@@ -291,6 +304,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   }
   function select(path: string) {
     lanes.move(path);
+    choose(path);
     show();
   }
   function init(win: BrowserWindow) {
@@ -535,8 +549,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       return current().root;
     },
     running: () => lanes.busy().length > 0,
+    // A goal runs only in a folder the person chose.
+    chosen: () => folders.includes(current().root),
+    recent: () => folders,
+    choose,
     open(path: string) {
       lanes.open(path);
+      choose(path);
       show();
     },
     pick(id: number) {

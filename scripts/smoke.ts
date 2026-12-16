@@ -1,11 +1,10 @@
-import { _electron as electron } from "playwright";
+import { _electron as electron, type Page } from "playwright";
 import {
   mkdtempSync,
   writeFileSync,
   readFileSync,
   mkdirSync,
   cpSync,
-  symlinkSync,
   existsSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +13,6 @@ import assert from "node:assert/strict";
 const dir = mkdtempSync(join(tmpdir(), "molt-smoke-"));
 mkdirSync(join(dir, "src/policy"), { recursive: true });
 cpSync("fixtures/initial.txt", join(dir, "src/policy/retry.ts"));
-symlinkSync(resolve("scripts"), join(dir, "scripts"));
 const fixed = readFileSync("fixtures/initial.txt", "utf8").replace(
   "return 'retry'",
   "return history.slice(-3).filter(x => x === last).length === 3 ? 'replan' : 'retry'",
@@ -267,7 +265,8 @@ try {
     );
     // The agreed rules reach Claude Code as allow rules and in its context.
     assert.deepEqual(
-      JSON.parse(readFileSync(join(second, "settings.txt"), "utf8")).permissions,
+      JSON.parse(readFileSync(join(second, "settings.txt"), "utf8"))
+        .permissions,
       { allow: ["Bash(npm i -D smoke-pkg)"] },
     );
     assert.match(
@@ -370,4 +369,61 @@ try {
   throw e;
 } finally {
   await instance.close();
+}
+if (!live) {
+  // A launch from Finder starts in "/": the project folder is chosen before
+  // a goal can be written, and the next launch reopens it.
+  const project = join(dir, "finder project");
+  mkdirSync(project);
+  const stage = async (p: Page, label: string) => {
+    await p
+      .locator('.steps li[aria-current="step"]', { hasText: label })
+      .waitFor();
+    assert.equal(await p.locator("main > section .primary").count(), 1);
+  };
+  for (const first of [true, false]) {
+    const finder = await electron.launch({
+      cwd: "/",
+      args: [resolve("."), "--user-data-dir=" + join(dir, "finder-data")],
+      env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+    });
+    try {
+      const p = await finder.firstWindow();
+      p.setDefaultTimeout(8000);
+      if (first) {
+        await stage(p, "프로젝트 선택");
+        assert.equal(await p.locator(".composer").count(), 0);
+        await finder.evaluate(({ dialog }, path) => {
+          dialog.showOpenDialogSync = (() => [path]) as any;
+        }, project);
+        await p.getByRole("button", { name: "폴더 선택…" }).click();
+      }
+      await stage(p, "목표 입력");
+      await p.locator(".project", { hasText: "finder project" }).waitFor();
+      await p.locator(".composer textarea").waitFor();
+      if (first) {
+        // The goal runs in the chosen folder and Claude Code's hooks reach
+        // the app, though it was started in "/" with no scripts folder.
+        await p.locator(".composer textarea").fill("smoke goal finder");
+        await p.locator(".contract textarea").nth(0).fill("finder criterion");
+        await p.getByRole("button", { name: /새 목표 시작/ }).click();
+        await p
+          .locator("main > :not(.lanes)")
+          .getByText(/후속 지시/)
+          .waitFor();
+        assert.match(
+          readFileSync(join(project, "context.txt"), "utf8"),
+          /smoke goal finder/,
+        );
+        await p.getByRole("button", { name: "종료" }).click();
+        await p
+          .getByText(/이전 작업/)
+          .first()
+          .waitFor();
+      }
+    } finally {
+      await finder.close();
+    }
+  }
+  console.log("PASS finder launch");
 }
