@@ -555,6 +555,29 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     chosen: () => folders.includes(current().root),
     recent: () => folders,
     choose,
+    // A project was chosen for a goal: show its folder (moving the current
+    // lane there, or the lane that already has it), mark it chosen, and put
+    // the goal into that folder's composer.
+    project(root: string, goal: string) {
+      const open = lanes.find(root);
+      if (open?.pty) throw Error("그 프로젝트에서 이미 목표가 실행 중입니다");
+      if (open) lanes.select(open.id);
+      else lanes.move(root);
+      choose(root);
+      if (goal.trim()) {
+        const key = scope();
+        drafts[key] = {
+          message: "",
+          note: "",
+          promptFiles: [],
+          goalFiles: [],
+          ...(drafts[key] as Draft | undefined),
+          goal,
+        };
+        checkpoint(prefix + ".json", drafts);
+      }
+      show();
+    },
     open(path: string) {
       lanes.open(path);
       choose(path);

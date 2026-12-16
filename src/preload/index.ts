@@ -35,6 +35,9 @@ const api = {
     ready: boolean;
   }> => ipcRenderer.invoke("refine", scope, chat, draft, files, terms),
   refineCancel: () => ipcRenderer.send("refine-cancel"),
+  project: (action: string, scope: string, payload?: unknown) =>
+    ipcRenderer.invoke("project", action, scope, payload),
+  projectCancel: () => ipcRenderer.send("project-cancel"),
   paste: async (file: File): Promise<string> =>
     ipcRenderer.invoke(
       "paste",
