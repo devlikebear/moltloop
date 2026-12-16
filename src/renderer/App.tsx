@@ -183,7 +183,7 @@ function Workspace({ s }: { s: State }) {
   }, [goal, message, note, goalFiles.list, promptFiles.list, chat, answer]);
   const log = useRef<HTMLOListElement>(null);
   useEffect(() => {
-    log.current?.scrollTo({ top: log.current.scrollHeight });
+    log.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
   }, [chat.length, thinking]);
   const refinable = enabled && typeof window.loop.refine === "function";
   useEffect(() => () => window.loop.refineCancel?.(), []);
