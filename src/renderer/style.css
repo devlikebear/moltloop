@@ -286,3 +286,63 @@ aside {
   color: #6a8579;
   margin-left: 4px;
 }
+.refine {
+  background: white;
+  border: 1px solid #d8e3db;
+  border-radius: 18px;
+  padding: 14px 18px;
+  margin: 14px 0;
+}
+.refine ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 38vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.refine li {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #f0f5f1;
+  max-width: 92%;
+}
+.refine li[data-role="user"] {
+  align-self: flex-end;
+  background: #106a50;
+  color: white;
+}
+.refine li small {
+  display: block;
+  font-size: 12px;
+  opacity: 0.7;
+  margin-bottom: 2px;
+}
+.refine li em {
+  display: block;
+  margin-top: 8px;
+  font-style: normal;
+  font-weight: 600;
+  color: #106a50;
+}
+.refine .thinking button {
+  margin-left: 10px;
+  padding: 4px 10px;
+}
+.refine footer {
+  margin-top: 12px;
+}
+.refine footer input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid #d8e3db;
+  border-radius: 9px;
+}
+main > section {
+  min-height: 0;
+  overflow-y: auto;
+}

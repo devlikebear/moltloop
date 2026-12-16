@@ -6,6 +6,7 @@ import { binary, propose } from "./claude";
 import { Promotion } from "./promote";
 import { evaluate } from "./replay";
 import { compose, files, saveImage } from "./attach";
+import { refine, turns } from "./refine";
 import { assertScope } from "../shared";
 import type { Host } from "./index";
 export const sourceHashes = __SOURCE_HASHES__;
@@ -95,6 +96,31 @@ export function open(host: Host, store: string) {
     saveImage(join(store, "attachments"), bytes, type),
   );
   ipc.on("draft", (_, key, data) => host.draft(win, key, data));
+  // Goal refinement runs beside the session, one request per window.
+  let refining: AbortController | undefined;
+  ipc.handle(
+    "refine",
+    async (_, key: string, chat: unknown, draft: unknown, paths: unknown) => {
+      if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
+      assertScope(key, host.scope());
+      if (host.session.pty) throw Error("실행 중인 목표가 있습니다");
+      refining?.abort();
+      const job = new AbortController();
+      refining = job;
+      try {
+        return await refine(
+          host.root,
+          turns(chat),
+          typeof draft === "string" ? draft.slice(0, 8000) : "",
+          files(paths),
+          job.signal,
+        );
+      } finally {
+        if (refining === job) refining = undefined;
+      }
+    },
+  );
+  ipc.on("refine-cancel", () => refining?.abort());
   ipc.on("input", (_, s, key) => {
     if (host.owns(win) && key === host.scope()) {
       host.session.typed(s);
@@ -248,7 +274,10 @@ export function open(host: Host, store: string) {
       }
     },
   );
-  win.once("closed", () => controller?.abort());
+  win.once("closed", () => {
+    controller?.abort();
+    refining?.abort();
+  });
   return {
     win,
     build,

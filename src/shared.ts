@@ -18,10 +18,14 @@ export function canSwitch(s: {
 }) {
   return !s.waiting && !s.running && !s.sending;
 }
+export type Turn = { role: "user" | "ai"; text: string; ready?: boolean };
 export type Draft = {
   goal: string;
   message: string;
   note: string;
   goalFiles: string[];
   promptFiles: string[];
+  // Goal refinement conversation with Claude, kept until the goal starts.
+  chat?: Turn[];
+  answer?: string;
 };

@@ -10,9 +10,15 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./style.css";
-import { matchBuild, type Draft } from "../shared";
+import { matchBuild, type Draft, type Turn } from "../shared";
 const { act: invoke, listen, resize, input, pick, paste, pathOf } = window.loop;
 const name = (p: string) => p.split("/").pop()!;
+// ipcRenderer.invoke wraps main-process errors; keep only the message.
+const reason = (e: unknown) =>
+  String(e).replace(
+    /^Error: Error invoking remote method '[^']+': (Error: )?/,
+    "",
+  );
 const image = (p: string) => /\.(png|jpe?g|gif|webp|heic|svg)$/i.test(p);
 // Multiple attachments for one input: native picker, drag and drop, and
 // clipboard paste (pasted images are saved by the main process).
@@ -157,6 +163,9 @@ function Workspace({ s }: { s: State }) {
     [message, msg] = useState(s.draft?.message ?? ""),
     [note, save] = useState(s.draft?.note ?? ""),
     [tab, show] = useState(""),
+    [chat, setChat] = useState<Turn[]>(s.draft?.chat ?? []),
+    [answer, setAnswer] = useState(s.draft?.answer ?? ""),
+    [thinking, think] = useState(false),
     [copied, copy] = useState(false);
   const goalFiles = useFiles(s.draft?.goalFiles ?? [], report, enabled),
     promptFiles = useFiles(s.draft?.promptFiles ?? [], report, enabled);
@@ -168,8 +177,39 @@ function Workspace({ s }: { s: State }) {
         note,
         goalFiles: goalFiles.list,
         promptFiles: promptFiles.list,
+        chat,
+        answer,
       });
-  }, [goal, message, note, goalFiles.list, promptFiles.list]);
+  }, [goal, message, note, goalFiles.list, promptFiles.list, chat, answer]);
+  const log = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    log.current?.scrollTo({ top: log.current.scrollHeight });
+  }, [chat.length, thinking]);
+  const refinable = enabled && typeof window.loop.refine === "function";
+  useEffect(() => () => window.loop.refineCancel?.(), []);
+  // One refinement turn: Claude answers with questions and a new goal draft,
+  // which replaces the composer text so the person can edit or start it.
+  async function ask(text: string) {
+    if (thinking || pending || !text.trim()) return;
+    const history: Turn[] = [...chat, { role: "user", text: text.trim() }];
+    setChat(history);
+    setAnswer("");
+    think(true);
+    try {
+      const r = await window.loop.refine(
+        s.scope,
+        history.map(({ role, text }) => ({ role, text })),
+        chat.length ? goal : "",
+        goalFiles.list,
+      );
+      setChat([...history, { role: "ai", text: r.reply, ready: r.ready }]);
+      write(r.goal);
+    } catch (e) {
+      report(reason(e));
+    } finally {
+      think(false);
+    }
+  }
   useEffect(() => {
     act("ready", enabled ? __BUILD_ID__ : "invalid");
   }, [s.preview]);
@@ -226,6 +266,8 @@ function Workspace({ s }: { s: State }) {
     if (mode === "start") {
       write("");
       goalFiles.clear();
+      setChat([]);
+      setAnswer("");
     }
   };
   async function send(now: boolean) {
@@ -418,7 +460,7 @@ function Workspace({ s }: { s: State }) {
           <div className="composer" {...goalFiles.zone}>
             <textarea
               placeholder="목표와 완료 조건을 입력하세요 · 이미지와 파일은 끌어다 놓거나 붙여넣기"
-              readOnly={pending}
+              readOnly={pending || thinking}
               value={goal}
               onChange={(e) => write(e.target.value)}
               onPaste={goalFiles.onPaste}
@@ -433,11 +475,28 @@ function Workspace({ s }: { s: State }) {
                 ＋ 첨부
               </button>
               <span>Claude Code　·　자동 이어가기</span>
+              {!chat.length && (
+                <button
+                  title="Claude가 프로젝트를 살펴보고 질문하며 목표와 완료 조건을 함께 다듬습니다"
+                  disabled={
+                    !refinable ||
+                    thinking ||
+                    pending ||
+                    s.preview ||
+                    !s.installed ||
+                    !goal.trim()
+                  }
+                  onClick={() => ask(goal)}
+                >
+                  AI와 구체화　✦
+                </button>
+              )}
               <button
                 className="primary"
                 disabled={
                   s.busy ||
                   pending ||
+                  thinking ||
                   s.preview ||
                   !(goal.trim() || goalFiles.list.length) ||
                   !s.installed
@@ -448,6 +507,61 @@ function Workspace({ s }: { s: State }) {
               </button>
             </footer>
           </div>
+          {(chat.length > 0 || thinking) && (
+            <div className="refine" aria-label="목표 구체화 대화">
+              <ol ref={log}>
+                {chat.map((t, i) => (
+                  <li key={i} data-role={t.role}>
+                    <small>{t.role === "user" ? "나" : "Claude"}</small>
+                    {t.text}
+                    {t.ready && i === chat.length - 1 && (
+                      <em>
+                        목표가 준비됐습니다 · 위 입력창의 목표를 확인하고 새
+                        목표 시작을 누르세요
+                      </em>
+                    )}
+                  </li>
+                ))}
+                {thinking && (
+                  <li data-role="ai" className="thinking">
+                    <small>Claude</small>
+                    프로젝트를 살펴보며 목표를 다듬는 중…
+                    <button onClick={() => window.loop.refineCancel()}>
+                      취소
+                    </button>
+                  </li>
+                )}
+              </ol>
+              <footer>
+                <input
+                  placeholder="답변하거나 바꿀 점을 적으세요 · Enter 전송"
+                  readOnly={thinking}
+                  value={answer}
+                  onChange={(e) => setAnswer(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing)
+                      ask(answer);
+                  }}
+                />
+                <button
+                  disabled={!refinable || thinking || !answer.trim()}
+                  onClick={() => ask(answer)}
+                >
+                  답변 보내기
+                </button>
+                <button
+                  disabled={thinking}
+                  title="대화를 지웁니다. 입력창의 목표는 그대로 둡니다"
+                  onClick={() => {
+                    setChat([]);
+                    setAnswer("");
+                  }}
+                >
+                  대화 지우기
+                </button>
+              </footer>
+            </div>
+          )}
           <p>
             이 폴더에서 Claude Code를 실행합니다. 프로젝트의 최근 기억을 함께
             전달합니다.

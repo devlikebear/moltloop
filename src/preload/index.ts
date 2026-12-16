@@ -9,6 +9,14 @@ const api = {
   resize: (x: number, y: number, key: string) =>
     ipcRenderer.send("resize", x, y, key),
   pick: (): Promise<string[]> => ipcRenderer.invoke("pick"),
+  refine: (
+    scope: string,
+    chat: { role: string; text: string }[],
+    draft: string,
+    files: string[],
+  ): Promise<{ reply: string; goal: string; ready: boolean }> =>
+    ipcRenderer.invoke("refine", scope, chat, draft, files),
+  refineCancel: () => ipcRenderer.send("refine-cancel"),
   paste: async (file: File): Promise<string> =>
     ipcRenderer.invoke(
       "paste",
