@@ -23,6 +23,14 @@ writeFileSync(
   join(dir, "claude"),
   `#!/usr/bin/env node
 const {execSync}=require('node:child_process')
+if(process.argv.includes('--json-schema')){
+ let input='';process.stdin.setEncoding('utf8').on('data',s=>input+=s).on('end',()=>{
+  require('node:fs').writeFileSync('refine.txt',input)
+  const turns=(input.match(/^\\[Person\\]/gm)||[]).length
+  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?',goal:turns>1?'smoke goal parallel refined':'draft goal',ready:turns>1}}))
+ })
+ return
+}
 if(process.argv.includes('-p')){
  process.stdin.resume()
  console.log(JSON.stringify({type:'result',subtype:'success',result:${JSON.stringify(fixed)}}));process.exit()
@@ -143,13 +151,32 @@ try {
       dialog.showOpenDialogSync = (() => [path]) as any;
     }, second);
     await click("＋ 병렬 작업");
-    await p.locator(".composer textarea").fill("smoke goal parallel");
+    // Refine the goal with Claude before starting it.
+    const box = p.locator(".composer textarea");
+    await box.fill("rough idea");
+    await click("AI와 구체화");
+    await p.getByText("question 1?").waitFor();
+    assert.equal(await box.inputValue(), "draft goal");
+    assert.match(
+      readFileSync(join(second, "refine.txt"), "utf8"),
+      /\[Person\] rough idea$/,
+    );
+    await box.fill("draft goal edited");
+    await p.getByPlaceholder(/답변하거나/).fill("yes");
+    await p.getByPlaceholder(/답변하거나/).press("Enter");
+    await p.getByText("목표가 준비됐습니다").waitFor();
+    const sent = readFileSync(join(second, "refine.txt"), "utf8");
+    assert.match(sent, /may have edited it\):\ndraft goal edited/);
+    assert.match(sent, /\[You\] question 1\?\n\[Person\] yes$/);
+    assert.equal(await box.inputValue(), "smoke goal parallel refined");
+    await p.screenshot({ path: join(dir, "refine.png") });
     await click("새 목표");
+    await p.locator(".refine").waitFor({ state: "detached" });
     await view.getByText(/후속 지시/).waitFor();
     assert.equal(await p.locator(".lane[data-active]").count(), 2);
     assert.match(
       readFileSync(join(second, "context.txt"), "utf8"),
-      /smoke goal parallel/,
+      /smoke goal parallel refined/,
     );
     await p.screenshot({ path: join(dir, "parallel.png") });
     await p
