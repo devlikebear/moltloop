@@ -106,13 +106,15 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         active.win.webContents.send("output", s);
     });
     lane.session = task;
-    task.onBoundary = () =>
+    // ended: a goal finished by its wrap-up policy closed its session; its
+    // merged result may have changed this app's own source.
+    task.onBoundary = (ended) =>
       setImmediate(() => {
         if (
           router.host.identity !== identity ||
           !autoCheck ||
           !lanes.list.some((item) => item === lane) ||
-          !task.pty ||
+          (!task.pty && !ended) ||
           !local ||
           home !== root ||
           locked() ||

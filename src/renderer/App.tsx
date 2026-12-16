@@ -19,6 +19,32 @@ const reason = (e: unknown) =>
     /^Error: Error invoking remote method '[^']+': (Error: )?/,
     "",
   );
+// Wrap-up policies, as offered to the person. pr and above change the remote.
+const POLICIES: [string, string, string][] = [
+  ["off", "끄기", "DONE과 검증 명령으로 끝납니다 · git은 건드리지 않습니다"],
+  [
+    "local",
+    "로컬 병합",
+    "전용 브랜치·워크트리에서 작업 → 커밋 → 현재 브랜치에 합치고 워크트리와 브랜치 삭제",
+  ],
+  [
+    "pr",
+    "PR 열기",
+    "전용 브랜치·워크트리에서 작업 → 커밋 → 푸시 → PR 생성 → 워크트리 삭제",
+  ],
+  [
+    "merge",
+    "PR 병합",
+    "전용 브랜치·워크트리에서 작업 → 커밋 → 푸시 → PR → 머지 → 워크트리와 로컬·원격 브랜치 삭제",
+  ],
+  [
+    "release",
+    "PR 병합 + 릴리즈",
+    "PR 병합까지 마친 뒤 GitHub 릴리즈를 만듭니다",
+  ],
+];
+const remote = (policy: string) =>
+  policy === "pr" || policy === "merge" || policy === "release";
 const image = (p: string) => /\.(png|jpe?g|gif|webp|heic|svg)$/i.test(p);
 // Multiple attachments for one input: native picker, drag and drop, and
 // clipboard paste (pasted images are saved by the main process).
@@ -134,7 +160,12 @@ type State = {
   count: number;
   goal: string;
   finished?: string;
-  contract?: { criteria: string[]; checks: string[]; allow?: string[] };
+  contract?: {
+    criteria: string[];
+    checks: string[];
+    allow?: string[];
+    finish?: string;
+  };
   history: string;
   installed: boolean;
   error: string;
@@ -193,6 +224,11 @@ function Workspace({ s }: { s: State }) {
     [criteria, setCriteria] = useState(s.draft?.criteria ?? ""),
     [checks, setChecks] = useState(s.draft?.checks ?? ""),
     [allow, setAllow] = useState(s.draft?.allow ?? ""),
+    // The project's last policy is the default; consent is given per goal.
+    [finish, setFinish] = useState(
+      s.draft?.finish ?? s.contract?.finish ?? "off",
+    ),
+    [consent, setConsent] = useState(s.draft?.consent ?? ""),
     [thinking, think] = useState(false),
     [copied, copy] = useState(false);
   const goalFiles = useFiles(s.draft?.goalFiles ?? [], report, enabled),
@@ -210,6 +246,8 @@ function Workspace({ s }: { s: State }) {
         criteria,
         checks,
         allow,
+        finish,
+        consent,
       });
   }, [
     goal,
@@ -222,6 +260,8 @@ function Workspace({ s }: { s: State }) {
     criteria,
     checks,
     allow,
+    finish,
+    consent,
   ]);
   const list = (text: string) =>
     text
@@ -232,7 +272,10 @@ function Workspace({ s }: { s: State }) {
     criteria: list(criteria),
     checks: list(checks),
     allow: list(allow),
+    finish,
   });
+  // Consent covers exactly the policy that was ticked.
+  const consented = !remote(finish) || consent === finish;
   const log = useRef<HTMLOListElement>(null);
   useEffect(() => {
     log.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
@@ -265,6 +308,7 @@ function Workspace({ s }: { s: State }) {
     !s.chosen ||
     !(goal.trim() || goalFiles.list.length) ||
     !agreed ||
+    !consented ||
     !s.installed
   );
   const canRefine =
@@ -317,6 +361,7 @@ function Workspace({ s }: { s: State }) {
       setCriteria(r.criteria.join("\n"));
       setChecks(r.checks.join("\n"));
       setAllow(r.allow.join("\n"));
+      setFinish(r.finish);
     } catch (e) {
       report(reason(e));
     } finally {
@@ -378,7 +423,7 @@ function Workspace({ s }: { s: State }) {
       goal,
       mode === "start" ? goalFiles.list : [],
       s.scope,
-      mode === "start" ? terms() : undefined,
+      mode === "start" ? { ...terms(), consent } : undefined,
     ).catch((e) => {
       report(String(e));
       return false;
@@ -393,6 +438,7 @@ function Workspace({ s }: { s: State }) {
       setCriteria("");
       setChecks("");
       setAllow("");
+      setConsent("");
     }
   };
   async function send(now: boolean) {
@@ -671,9 +717,12 @@ function Workspace({ s }: { s: State }) {
                   <span>
                     {!list(criteria).length
                       ? "완료 조건을 정해야 시작합니다"
-                      : list(checks).length
-                        ? "검증 명령 통과 시 완료"
-                        : "검증 명령 없음 · Claude 보고로 완료"}
+                      : !consented
+                        ? "마무리 정책 자동 실행을 승인해야 시작합니다"
+                        : (list(checks).length
+                            ? "검증 명령 통과 시 완료"
+                            : "검증 명령 없음 · Claude 보고로 완료") +
+                          (finish !== "off" ? " · git 마무리 후 완료" : "")}
                   </span>
                   {!chat.length && (
                     <button
@@ -689,9 +738,11 @@ function Workspace({ s }: { s: State }) {
                     className={tone("start")}
                     disabled={!canStart}
                     title={
-                      list(criteria).length
-                        ? ""
-                        : "완료 조건을 하나 이상 정해야 시작할 수 있습니다"
+                      !list(criteria).length
+                        ? "완료 조건을 하나 이상 정해야 시작할 수 있습니다"
+                        : !consented
+                          ? "마무리 정책의 자동 실행 승인을 체크하세요"
+                          : ""
                     }
                     onClick={() => start("start")}
                   >
@@ -737,6 +788,44 @@ function Workspace({ s }: { s: State }) {
                     onChange={(e) => setAllow(e.target.value)}
                   />
                 </label>
+                <div className="finish">
+                  <span>
+                    마무리 정책 <small>git 처리</small>
+                  </span>
+                  <select
+                    aria-label="마무리 정책"
+                    title={POLICIES.find(([v]) => v === finish)?.[2]}
+                    disabled={pending || thinking}
+                    value={finish}
+                    onChange={(e) => setFinish(e.target.value)}
+                  >
+                    {POLICIES.map(([value, text]) => (
+                      <option key={value} value={value}>
+                        {text}
+                      </option>
+                    ))}
+                  </select>
+                  {remote(finish) && (
+                    <label className="consent">
+                      <input
+                        type="checkbox"
+                        disabled={pending || thinking}
+                        checked={consent === finish}
+                        onChange={(e) =>
+                          setConsent(e.target.checked ? finish : "")
+                        }
+                      />
+                      <span>
+                        푸시·PR
+                        {finish !== "pr" && "·머지"}
+                        {finish === "release" && "·릴리즈"} 자동 실행 승인
+                      </span>
+                    </label>
+                  )}
+                </div>
+                <small className="policy">
+                  마무리 정책 · {POLICIES.find(([v]) => v === finish)?.[2]}
+                </small>
               </div>
               {(chat.length > 0 || thinking) && (
                 <div className="refine" aria-label="목표 구체화 대화">
@@ -827,6 +916,9 @@ function Workspace({ s }: { s: State }) {
                 완료 조건 {s.contract!.criteria.length} · 검증 명령{" "}
                 {s.contract!.checks.length} · 사전 허용{" "}
                 {s.contract!.allow?.length ?? 0}
+                {s.contract!.finish &&
+                  " · 마무리 " +
+                    POLICIES.find(([v]) => v === s.contract!.finish)?.[1]}
               </summary>
               <ul>
                 {s.contract!.criteria.map((c, i) => (

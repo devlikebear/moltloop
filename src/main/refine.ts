@@ -1,6 +1,14 @@
 import { spawn } from "node:child_process";
 import { binary } from "./claude";
-import { contract, refuse, type Contract, type Turn } from "../shared";
+import {
+  contract,
+  finishOf,
+  refuse,
+  FINISH,
+  type Contract,
+  type Finish,
+  type Turn,
+} from "../shared";
 // Goal refinement: a short back-and-forth with Claude before a goal starts.
 // Each call is stateless; the whole conversation and the current draft are
 // sent again, so the person can edit the draft between turns.
@@ -12,9 +20,10 @@ export const schema = {
     criteria: { type: "array", items: { type: "string" } },
     checks: { type: "array", items: { type: "string" } },
     allow: { type: "array", items: { type: "string" } },
+    finish: { type: "string", enum: [...FINISH] },
     ready: { type: "boolean" },
   },
-  required: ["reply", "goal", "criteria", "checks", "allow", "ready"],
+  required: ["reply", "goal", "criteria", "checks", "allow", "finish", "ready"],
 };
 export type Refined = {
   reply: string;
@@ -22,6 +31,7 @@ export type Refined = {
   criteria: string[];
   checks: string[];
   allow: string[];
+  finish: Finish;
   ready: boolean;
 };
 const MAX_TURNS = 40;
@@ -57,14 +67,17 @@ export function prompt(
     "- criteria: the completion conditions, one observable outcome per item (behaviour a person or tool can see, files or results that must exist). Each must be checkable; no vague items like 'works well'.",
     "- checks: verification commands Moltloop will run itself in this folder after the coding agent says DONE; DONE is accepted only if every command exits 0. Use the project's real scripts (read package.json, Makefile, pyproject and similar). Each item is one shell command line that finishes on its own within ten minutes, needs no input, changes nothing outside build output, and starts no long-running server or watcher. Put type checks and tests before builds. Leave empty only when no meaningful command exists, and say so in reply.",
     "- allow: Claude Code permission rules to approve before the run starts, for steps the goal needs that a permission prompt or the auto mode classifier would otherwise stop, leaving the run waiting for the person: installing or adding dependencies, running a generator or packaging script, copying an app into /Applications, fetching from a known domain. Give each as a narrow rule for the exact command, such as Bash(npm i -D electron-builder) or Bash(npx tsx scripts/icon.ts), or WebFetch(domain:example.com). Never a rule that opens every command, like Bash or Bash(*). Leave out routine reads, edits and the checks. Leave empty when nothing needs it. If the goal needs something no rule can give, such as an API key, a login or a paid account, say so in reply so the person prepares it before starting.",
-    "- ready: true only when nothing important is unclear and the person has agreed to the criteria, checks and allow rules.",
+    "- finish: the wrap-up policy, how far the result goes in git before the goal counts as finished. off: no git handling (the only choice outside a git repository). local: work on its own branch in a worktree, commit everything, merge it into the current branch locally. pr: also push and open a pull request. merge: also merge the pull request. release: also publish a GitHub release. Look at the repository (is it git, is there a remote, how are changes usually merged and released) and recommend one in reply. pr, merge and release push to the remote; say so and ask the person to confirm, since they must tick consent themselves.",
+    "- ready: true only when nothing important is unclear and the person has agreed to the criteria, checks, allow rules and wrap-up policy.",
     terms.criteria.length || terms.checks.length || terms.allow.length
       ? "Current conditions (the person may have edited them):\nCriteria:\n" +
         terms.criteria.map((c) => "- " + c).join("\n") +
         "\nChecks:\n" +
         terms.checks.map((c) => "- " + c).join("\n") +
         "\nPre-approved:\n" +
-        terms.allow.map((c) => "- " + c).join("\n")
+        terms.allow.map((c) => "- " + c).join("\n") +
+        "\nWrap-up policy: " +
+        (terms.finish ?? "off")
       : "",
     paths.length
       ? "Attached files, read each with your tools when relevant: " +
@@ -128,6 +141,7 @@ export function parse(chunks: string[], code: number | null): Refined {
     reply: out.reply.trim(),
     goal: out.goal.trim(),
     ...terms,
+    finish: finishOf(out.finish),
     // Not ready without at least one completion condition.
     ready: !!out.ready && terms.criteria.length > 0,
   };

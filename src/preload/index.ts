@@ -19,13 +19,19 @@ const api = {
     chat: { role: string; text: string }[],
     draft: string,
     files: string[],
-    terms: { criteria: string[]; checks: string[]; allow: string[] },
+    terms: {
+      criteria: string[];
+      checks: string[];
+      allow: string[];
+      finish?: string;
+    },
   ): Promise<{
     reply: string;
     goal: string;
     criteria: string[];
     checks: string[];
     allow: string[];
+    finish: string;
     ready: boolean;
   }> => ipcRenderer.invoke("refine", scope, chat, draft, files, terms),
   refineCancel: () => ipcRenderer.send("refine-cancel"),

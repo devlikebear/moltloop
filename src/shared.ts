@@ -25,7 +25,22 @@ export type Turn = { role: "user" | "ai"; text: string; ready?: boolean };
 // allow: Claude Code permission rules the person approves up front, such as
 // Bash(npm i -D electron-builder), so the run is not stopped by a permission
 // prompt or an auto mode denial for work it is expected to do.
-export type Contract = { criteria: string[]; checks: string[]; allow: string[] };
+// finish: the wrap-up policy, how far Moltloop takes the result in git before
+// the goal counts as finished. Absent means off: the goal ends at DONE and the
+// checks, as before. local commits on the goal's branch and merges it into the
+// project's branch; pr pushes and opens a pull request; merge also merges it;
+// release also publishes a release. pr and above change the remote, so they
+// start only with the person's explicit consent to that policy.
+export const FINISH = ["off", "local", "pr", "merge", "release"] as const;
+export type Finish = (typeof FINISH)[number];
+export type Contract = {
+  criteria: string[];
+  checks: string[];
+  allow: string[];
+  finish?: Exclude<Finish, "off">;
+};
+export const finishOf = (raw: unknown): Finish =>
+  FINISH.includes(raw as Finish) ? (raw as Finish) : "off";
 const lines = (raw: unknown) =>
   (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split("\n") : [])
     .filter((x): x is string => typeof x === "string")
@@ -47,7 +62,9 @@ export function contract(raw: unknown): Contract {
     criteria?: unknown;
     checks?: unknown;
     allow?: unknown;
+    finish?: unknown;
   };
+  const finish = finishOf(value.finish);
   const criteria = lines(value.criteria).map((x) => x.slice(0, 500));
   const checks = lines(value.checks);
   const allow = [...new Set(lines(value.allow))];
@@ -61,7 +78,9 @@ export function contract(raw: unknown): Contract {
     const why = refuse(rule);
     if (why) throw Error(why);
   }
-  return { criteria, checks, allow };
+  return finish === "off"
+    ? { criteria, checks, allow }
+    : { criteria, checks, allow, finish };
 }
 export type Draft = {
   goal: string;
@@ -76,4 +95,7 @@ export type Draft = {
   criteria?: string;
   checks?: string;
   allow?: string;
+  // Wrap-up policy, and the policy the person consented to run unattended.
+  finish?: string;
+  consent?: string;
 };
