@@ -1,0 +1,19 @@
+import { createConnection } from "node:net";
+let raw = "";
+for await (const chunk of process.stdin) raw += chunk;
+const e = JSON.parse(raw);
+const client = createConnection(process.argv[2]);
+client.setTimeout(4000, () => client.destroy());
+client.on("error", () => {});
+client.on("connect", () =>
+  client.write(
+    JSON.stringify({
+      event: e.hook_event_name,
+      prompt: e.prompt,
+      tool: e.tool_name,
+      notice: e.notification_type,
+      last: e.last_assistant_message,
+    }) + "\n",
+  ),
+);
+client.pipe(process.stdout);

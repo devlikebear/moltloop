@@ -1,0 +1,30 @@
+import { test, expect } from "vitest";
+import { Memory } from "../src/main/memory";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+test("project history survives restart, new work, and provider switch", () => {
+  const dir = mkdtempSync(tmpdir() + "/memory-");
+  const a = new Memory(dir, "repo1");
+  a.start("fix login");
+  a.record("decision", "use local storage");
+  a.record("progress", "test failed");
+  a.record("instruction", "try again");
+  const b = new Memory(dir, "repo1");
+  expect(b.handoff()).toContain("test failed");
+  expect(b.handoff()).toContain("try again");
+  b.start("second job");
+  expect(b.handoff()).toContain("use local storage");
+  expect(b.history()).toContain("test failed");
+  expect(new Memory(dir, "repo2").history()).not.toContain("login");
+});
+test("keep explicit decisions and current instructions through long outputs", () => {
+  const a = new Memory(mkdtempSync(tmpdir() + "/molt-"), "project");
+  a.start("first");
+  a.record("decision", "keep CLI permissions");
+  a.record("progress", "x".repeat(8000));
+  a.start("second");
+  a.record("instruction", "preserve existing UI");
+  a.record("progress", "y".repeat(8000));
+  expect(a.handoff()).toContain("keep CLI permissions");
+  expect(a.handoff()).toContain("preserve existing UI");
+});

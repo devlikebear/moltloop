@@ -1,0 +1,181 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  font:
+    15px -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  background: #f6f7f4;
+  color: #19362e;
+}
+main {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+header,
+footer,
+article,
+nav,
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header {
+  padding: 18px 28px;
+  border-bottom: 1px solid #dae3dc;
+  background: white;
+}
+h2 {
+  font-size: 21px;
+  margin: 0 12px 0 0;
+  letter-spacing: -0.7px;
+}
+i {
+  font: bold 34px/1 Arial;
+  color: #078460;
+}
+.spacer {
+  flex: 1;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  font-size: 14px;
+  border: none;
+  cursor: pointer;
+  padding: 10px 14px;
+  background: #e8eee9;
+  border-radius: 9px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+button:hover {
+  filter: brightness(0.94);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.primary {
+  background: #106a50;
+  color: white;
+  padding: 12px 18px;
+}
+section {
+  width: min(760px, 88%);
+  margin: auto;
+  padding-bottom: 8vh;
+}
+h1 {
+  font-size: 36px;
+  letter-spacing: -1.8px;
+  margin: 18px 0 28px;
+}
+small {
+  color: #147457;
+  font-weight: 650;
+  letter-spacing: 0.5px;
+}
+.composer,
+article {
+  background: white;
+  border: 1px solid #d8e3db;
+  border-radius: 18px;
+  padding: 18px;
+  margin: 14px 0;
+  box-shadow: 0 6px 22px #10352705;
+}
+textarea {
+  resize: none;
+  width: 100%;
+  height: 112px;
+  border: none;
+  outline: none;
+  font-size: 19px;
+  padding: 6px;
+}
+footer,
+article {
+  justify-content: space-between;
+}
+footer span,
+p {
+  font-size: 14px;
+  color: #60776c;
+  line-height: 1.65;
+}
+b,
+strong {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 78px;
+  flex: 1;
+}
+.work:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 0 24px 22px;
+}
+.work article {
+  padding: 12px 16px;
+}
+.terminal {
+  background: #182721;
+  border-radius: 12px;
+  flex: 1;
+  min-height: 0;
+  margin: 10px 0 16px;
+  padding: 12px;
+}
+nav button {
+  background: transparent;
+  padding: 7px 9px;
+}
+input {
+  flex: 1;
+  padding: 12px;
+  border: 1px solid #cedbd0;
+  border-radius: 10px;
+}
+aside {
+  color: #942b13;
+  background: #ffede6;
+  padding: 12px 22px;
+}
+.shade {
+  position: fixed;
+  inset: 0;
+  background: #0a271d40;
+  z-index: 20;
+}
+.drawer {
+  background: white;
+  height: 100%;
+  margin: 0 0 0 auto;
+  width: min(660px, 90%);
+  padding: 20px 28px;
+  overflow: auto;
+}
+.drawer header {
+  padding: 0 0 18px;
+}
+pre {
+  background: #f4f6f4;
+  padding: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    14px/1.7 Menlo,
+    monospace;
+  max-height: 55vh;
+  overflow: auto;
+}
