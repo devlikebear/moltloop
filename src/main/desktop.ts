@@ -154,7 +154,8 @@ export function open(host: Host, store: string) {
       extra?: unknown,
     ) => {
       try {
-        error = "";
+        // A window (re)mounts after every scope change and reports init and
+        // ready: those keep the last error on screen.
         if (name === "init") {
           host.init(win);
           return true;
@@ -163,6 +164,7 @@ export function open(host: Host, store: string) {
           host.ready(win, raw);
           return true;
         }
+        error = "";
         if (host.isPreview(win) && ["activate", "reject"].includes(name)) {
           assertScope(key, host.scope());
           await host.update(name);
@@ -247,16 +249,19 @@ export function open(host: Host, store: string) {
               busy = true;
               refresh();
               try {
-                if (name === "start" && text.trim()) {
-                  // No goal starts without agreed completion conditions.
-                  const agreed = contract(extra);
-                  if (!agreed.criteria.length)
-                    throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
+                // No goal starts without agreed completion conditions.
+                const agreed = contract(extra);
+                const fresh = name === "start" && !!text.trim();
+                if (fresh && !agreed.criteria.length)
+                  throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
+                // Everything that can fail before Claude starts runs first, so
+                // a failed start keeps the previous goal and the composer.
+                await session.loadPolicy(rules());
+                if (fresh) {
                   session.memory.start(text.trim(), agreed);
                   host.choose(root);
                 }
                 host.resetTerminal();
-                await session.loadPolicy(rules());
                 if (session.memory.goal)
                   await session.open(root, name === "resume");
               } finally {

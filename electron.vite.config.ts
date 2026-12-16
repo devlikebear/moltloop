@@ -1,7 +1,10 @@
 import { defineConfig, externalizeDepsPlugin } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { createRequire } from "node:module";
 import { fingerprint, manifest } from "./src/main/build-id";
+import { libraries } from "./src/main/tslib";
 const define = { __BUILD_ID__: JSON.stringify(fingerprint(process.cwd())) };
 export default defineConfig({
   main: {
@@ -13,6 +16,13 @@ export default defineConfig({
       __HOOK_SOURCE__: JSON.stringify(readFileSync("scripts/hook.mts", "utf8")),
       __POLICY_SOURCE__: JSON.stringify(
         readFileSync("src/policy/retry.ts", "utf8"),
+      ),
+      // ...and the TypeScript libs the policy is checked against: the
+      // packager leaves every .d.ts out of node_modules.
+      __TS_LIBS__: JSON.stringify(
+        libraries(
+          dirname(createRequire(import.meta.url).resolve("typescript")),
+        ),
       ),
     },
     build: {

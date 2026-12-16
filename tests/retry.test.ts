@@ -1,6 +1,10 @@
 import { test, expect } from "vitest";
-import { evaluate } from "../src/main/replay";
+import { compilePolicy, evaluate } from "../src/main/replay";
+import { libraries } from "../src/main/tslib";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+const require = createRequire(import.meta.url);
 const original = readFileSync("fixtures/initial.txt", "utf8");
 const fixed = original.replace(
   "return 'retry'",
@@ -24,4 +28,14 @@ test("reject type errors, runaway code and regression", async () => {
     (await evaluate(original.replace("return 'retry'", "return 'replan'")))
       .valid,
   ).toBe(false);
+});
+// A packaged app has no TypeScript lib files on disk (electron-builder drops
+// every .d.ts from node_modules): the policy compiles from bundled libs only.
+test("policy compiles from bundled libs, never the lib files on disk", async () => {
+  const libs = libraries(join(dirname(require.resolve("typescript")), "."));
+  expect(Object.keys(libs)).toContain("lib.es5.d.ts");
+  expect((await compilePolicy(fixed, libs))(["a", "a", "a"])).toBe("replan");
+  await expect(compilePolicy(fixed, {})).rejects.toThrow(
+    "Cannot find global type",
+  );
 });
