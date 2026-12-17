@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 const dir = mkdtempSync(join(tmpdir(), "molt-smoke-"));
 mkdirSync(join(dir, "src/policy"), { recursive: true });
 cpSync("fixtures/initial.txt", join(dir, "src/policy/retry.ts"));
@@ -34,11 +35,25 @@ if(process.argv.includes('-p')){
  console.log(JSON.stringify({type:'result',subtype:'success',result:${JSON.stringify(fixed)}}));process.exit()
 }
 const {hooks}=JSON.parse(process.argv[3])
-require('node:fs').writeFileSync('settings.txt',process.argv[3])
 function run(name,data){
  const command=hooks[name][0].hooks[0].command
  return JSON.parse(execSync(command,{input:JSON.stringify({hook_event_name:name,...data})}))
 }
+// A goal with a wrap-up policy runs in its own worktree: leave the work
+// uncommitted first, then commit it after Moltloop's feedback.
+if(process.cwd().includes('/.moltloop/worktrees/')){
+ const fs=require('node:fs'),out=process.env.MOLT_SMOKE_OUT
+ fs.writeFileSync(out+'/settings.txt',process.argv[3])
+ fs.writeFileSync(out+'/context.txt',run('SessionStart',{}).hookSpecificOutput.additionalContext)
+ run('UserPromptSubmit',{prompt:'finish goal'})
+ fs.writeFileSync('feature.txt','done\\n')
+ fs.writeFileSync(out+'/first.json',JSON.stringify(run('Stop',{last_assistant_message:'DONE: wrote feature'})))
+ execSync('git add feature.txt && git commit -qm feature')
+ fs.writeFileSync(out+'/second.json',JSON.stringify(run('Stop',{last_assistant_message:'DONE: committed'})))
+ setInterval(()=>{},1000)
+ return
+}
+require('node:fs').writeFileSync('settings.txt',process.argv[3])
 const context=run('SessionStart',{}).hookSpecificOutput.additionalContext
 if(process.argv.at(-1).startsWith('Resume')&&!context.includes('verified smoke goal'))throw Error('missing progress')
 if(!context.includes('smoke goal'))throw Error('missing context')
@@ -426,4 +441,79 @@ if (!live) {
     }
   }
   console.log("PASS finder launch");
+}
+if (!live) {
+  // A goal with a wrap-up policy works on its own branch in a worktree and
+  // is finished only once its commit is merged and the worktree is removed.
+  const project = join(dir, "git project"),
+    out = join(dir, "finish-out");
+  mkdirSync(project);
+  mkdirSync(out);
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: project, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "smoke@example.com");
+  git("config", "user.name", "smoke");
+  writeFileSync(join(project, "readme.txt"), "hi\n");
+  git("add", ".");
+  git("commit", "-qm", "init");
+  const app = await electron.launch({
+    cwd: project,
+    args: [resolve("."), "--user-data-dir=" + join(dir, "git-data")],
+    env: {
+      ...process.env,
+      PATH: dir + ":" + process.env.PATH,
+      MOLT_SMOKE_OUT: out,
+    },
+  });
+  try {
+    const p = await app.firstWindow();
+    p.setDefaultTimeout(15000);
+    const start = p.getByRole("button", { name: /새 목표 시작/ });
+    await p.locator(".composer textarea").fill("finish goal");
+    await p.locator(".contract textarea").nth(0).fill("feature committed");
+    const policy = p.getByLabel("마무리 정책");
+    assert.equal(await policy.inputValue(), "off");
+    // Policies that push or merge need explicit consent for that policy.
+    await policy.selectOption("merge");
+    await p.getByText(/PR → 머지/).waitFor();
+    assert.ok(await start.isDisabled());
+    const consent = p.getByLabel(/자동 실행 승인/);
+    await consent.check();
+    assert.ok(await start.isEnabled());
+    await p.screenshot({ path: join(dir, "finish.png") });
+    await policy.selectOption("release");
+    assert.ok(await start.isDisabled(), "consent is per policy");
+    await policy.selectOption("local");
+    assert.equal(await consent.count(), 0);
+    assert.ok(await start.isEnabled());
+    await start.click();
+    await p.getByText(/✓ 완료 · 로컬 병합 · 정리 완료/).waitFor();
+    const first = JSON.parse(readFileSync(join(out, "first.json"), "utf8"));
+    assert.equal(first.decision, "block");
+    assert.match(first.reason, /Uncommitted[\s\S]*feature\.txt/);
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(out, "second.json"), "utf8")),
+      {},
+    );
+    assert.match(
+      readFileSync(join(out, "context.txt"), "utf8"),
+      /Wrap-up policy approved by the person: 로컬 병합[\s\S]*molt\/1-finish-goal/,
+    );
+    assert.ok(
+      JSON.parse(
+        readFileSync(join(out, "settings.txt"), "utf8"),
+      ).permissions.allow.includes("Bash(git commit:*)"),
+    );
+    // The commit reached main; no worktree, branch or stray change is left.
+    assert.equal(readFileSync(join(project, "feature.txt"), "utf8"), "done\n");
+    assert.equal(git("status", "--porcelain"), "");
+    assert.equal(git("branch", "--list", "molt/*"), "");
+    assert.doesNotMatch(git("worktree", "list"), /\.moltloop/);
+    // The next goal offers the project's last policy, without consent.
+    assert.equal(await policy.inputValue(), "local");
+  } finally {
+    await app.close();
+  }
+  console.log("PASS finish policy");
 }

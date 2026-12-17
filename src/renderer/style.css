@@ -356,7 +356,7 @@ main > section {
 }
 .contract {
   display: grid;
-  grid-template-columns: 1.2fr 1fr 1fr;
+  grid-template-columns: 1.2fr 1fr 1fr 0.8fr;
   gap: 12px;
   background: white;
   border: 1px solid #d8e3db;
@@ -390,6 +390,40 @@ main > section {
   font-family: Menlo, monospace;
   font-size: 13px;
 }
+.contract .finish {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 14px;
+  min-width: 0;
+}
+.contract .finish small {
+  font-weight: 500;
+  color: #6a8579;
+}
+.contract .finish select {
+  font: inherit;
+  font-weight: 500;
+  font-size: 13px;
+  padding: 5px 6px;
+  border-radius: 9px;
+  border: 1px solid #c9d8ce;
+  background: #f6f9f7;
+  max-width: 100%;
+}
+.contract .consent {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 13px;
+  color: #8a4b12;
+}
+.contract .policy {
+  grid-column: 1 / -1;
+  color: #6a8579;
+  font-size: 13px;
+}
 .terms {
   font-size: 13px;
   color: #42594f;
@@ -406,6 +440,7 @@ main > section {
 /* Keyboard focus is always visible. */
 button:focus-visible,
 input:focus-visible,
+select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible {
   outline: 2px solid #078460;
@@ -528,6 +563,11 @@ main > section:not([data-step="0"]):not([data-step="1"]) .contract {
 }
 main > section:not([data-step="0"]):not([data-step="1"]) .contract textarea {
   height: 60px;
+}
+/* Beside the refine conversation, the policy's description stays in the
+   select's tooltip. */
+main > section:has(> .refine) .contract .policy {
+  display: none;
 }
 main > section:not([data-step="0"]):not([data-step="1"]) {
   padding-top: 4px;

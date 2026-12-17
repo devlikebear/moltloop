@@ -8,6 +8,16 @@ import { compilePolicy } from "./replay";
 import { createHash } from "node:crypto";
 import { automatic, keys, LIMIT, next, retryDelay } from "./goal";
 import { verify, summary, feedback } from "./verify";
+import {
+  inspect,
+  label,
+  rules,
+  tidy,
+  feedback as unfinished,
+  type Report,
+  type Workspace,
+} from "./finish";
+import type { Finish } from "../shared";
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
@@ -216,7 +226,17 @@ export class Session {
   running = false;
   sending = false;
   reason = "";
-  onBoundary?: () => void;
+  // ended: the goal finished by its wrap-up policy and the session closed.
+  onBoundary?: (ended?: boolean) => void;
+  // Time for the Stop hook's answer to reach Claude Code before a finished
+  // goal's session is closed and its worktree removed.
+  static closeDelay = 500;
+  // The current goal's wrap-up policy and worktree, when it has one.
+  policy() {
+    const { finish } = this.memory.contract;
+    const ws = this.memory.workspace;
+    return finish && ws ? { finish, ws } : undefined;
+  }
   constructor(
     public memory: Memory,
     private refresh: () => void,
@@ -337,7 +357,10 @@ export class Session {
             protocol;
           this.memory.record("state", strategy + this.status);
           response = { decision: "block", reason };
-        } else if (action === "review" && this.memory.contract.checks.length) {
+        } else if (
+          action === "review" &&
+          (this.memory.contract.checks.length || this.policy())
+        ) {
           const pending = this.check(signal);
           this.refresh();
           return pending;
@@ -371,56 +394,148 @@ export class Session {
     }
     this.memory.record("state", this.status);
   }
-  // Claude wrote DONE: run the agreed commands before accepting it. The Stop
-  // hook stays open meanwhile, so Claude's turn has not ended yet.
+  // Claude wrote DONE: run the agreed commands, then the wrap-up inspection,
+  // before accepting it. The Stop hook stays open meanwhile, so Claude's turn
+  // has not ended yet.
   private async check(signal?: AbortSignal): Promise<object> {
     const { checks } = this.memory.contract;
+    const policy = this.policy();
     const job = new AbortController();
     this.checking?.abort();
     this.checking = job;
     const stop = () => job.abort();
     signal?.addEventListener("abort", stop, { once: true });
     this.running = true;
+    const interrupted = () => {
+      this.running = false;
+      this.status = "검증 중단 · 입력 대기";
+      this.memory.record("state", this.status);
+      return {};
+    };
     try {
-      const results = await verify(this.root, checks, job.signal, (c, i) => {
-        this.status =
-          "검증 중 · " + c + " (" + (i + 1) + "/" + checks.length + ")";
-        this.refresh();
-      });
-      if (job.signal.aborted) {
-        this.running = false;
-        this.status = "검증 중단 · 입력 대기";
-        this.memory.record("state", this.status);
-        return {};
+      if (checks.length) {
+        const results = await verify(this.root, checks, job.signal, (c, i) => {
+          this.status =
+            "검증 중 · " + c + " (" + (i + 1) + "/" + checks.length + ")";
+          this.refresh();
+        });
+        if (job.signal.aborted) return interrupted();
+        const passed =
+          results.length === checks.length && results.every((r) => r.ok);
+        this.memory.record(
+          "verification",
+          (passed ? "검증 통과 · " : "검증 실패 · ") + summary(results),
+        );
+        if (!passed) {
+          const failed = results.find((r) => !r.ok)!;
+          return this.reject(
+            "검증 실패",
+            "검증 실패: " + failed.command,
+            feedback(results, checks),
+          );
+        }
       }
-      const passed =
-        results.length === checks.length && results.every((r) => r.ok);
-      this.memory.record(
-        "verification",
-        (passed ? "검증 통과 · " : "검증 실패 · ") + summary(results),
-      );
-      if (passed) {
+      if (!policy) {
         this.running = false;
         this.settle("review", "");
         return {};
       }
-      const failed = results.find((r) => !r.ok)!;
-      if (this.auto && this.count < LIMIT) {
-        this.count++;
-        this.status = "검증 실패 · 수정 지시 " + this.count + "/" + LIMIT;
-        this.memory.record("state", this.status);
-        return { decision: "block", reason: feedback(results, checks) };
+      this.status = "마무리 확인 중 · " + label(policy.finish);
+      this.refresh();
+      let report: Report;
+      try {
+        report = await inspect(policy.ws, policy.finish);
+      } catch (e) {
+        report = { ok: false, problems: [(e as Error).message], facts: [] };
       }
-      this.running = false;
-      this.status = "검증 실패 · 사용자 확인 필요";
-      this.reason = "검증 실패: " + failed.command;
-      this.memory.record("state", this.status);
+      if (job.signal.aborted) return interrupted();
+      this.memory.record(
+        "verification",
+        (report.ok ? "마무리 확인 통과 · " : "마무리 확인 실패 · ") +
+          [...report.facts, ...report.problems.map((p) => p.split("\n")[0])]
+            .join(" · ")
+            .slice(0, 1000),
+      );
+      if (!report.ok)
+        return this.reject(
+          "마무리 미완료",
+          "마무리 미완료: " + report.problems[0].split("\n")[0].slice(0, 200),
+          unfinished(report, policy.finish),
+        );
+      void this.close(policy);
       return {};
     } finally {
       signal?.removeEventListener("abort", stop);
       if (this.checking === job) this.checking = undefined;
       this.refresh();
     }
+  }
+  // A DONE that was not accepted: send Claude back with the reason while the
+  // unattended budget lasts, otherwise wait for the person.
+  private reject(kind: string, reason: string, instructions: string) {
+    if (this.auto && this.count < LIMIT) {
+      this.count++;
+      this.status = kind + " · 수정 지시 " + this.count + "/" + LIMIT;
+      this.memory.record("state", this.status);
+      return { decision: "block", reason: instructions };
+    }
+    this.running = false;
+    this.status = kind + " · 사용자 확인 필요";
+    this.reason = reason;
+    this.memory.record("state", this.status);
+    return {};
+  }
+  // The wrap-up inspection passed: end Claude's session, then integrate and
+  // remove the goal's worktree and branches. Only then is the goal finished.
+  private async close({ finish, ws }: { finish: Finish; ws: Workspace }) {
+    this.cancel();
+    this.running = true;
+    this.status = "마무리 정리 중";
+    this.memory.record("state", this.status);
+    this.refresh();
+    await new Promise((resolve) => setTimeout(resolve, Session.closeDelay));
+    const term = this.pty;
+    if (term)
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 5000);
+        term.onExit(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+        term.kill();
+      });
+    if (this.pty === term) this.pty = undefined;
+    this.waiting = false;
+    try {
+      const notes = await tidy(ws, finish);
+      this.status = ["완료", label(finish), "정리 완료", ...notes].join(" · ");
+      this.reason = "";
+      this.memory.record(
+        "verification",
+        "마무리 정리 · 워크트리와 브랜치 " + ws.branch + " 삭제",
+      );
+      this.memory.record("state", this.status);
+      this.running = false;
+      this.onBoundary?.(true);
+    } catch (e) {
+      const why = (e as Error).message.split("\n")[0].slice(0, 200);
+      this.status = "마무리 정리 실패 · 사용자 확인 필요";
+      this.reason = "정리 실패: " + why;
+      this.memory.record("state", this.status + " · " + why);
+    } finally {
+      this.running = false;
+      this.refresh();
+    }
+  }
+  // The person's pre-approved rules plus those the approved policy implies.
+  allowed() {
+    const policy = this.policy();
+    return [
+      ...new Set([
+        ...this.memory.contract.allow,
+        ...(policy ? rules(policy.ws, policy.finish) : []),
+      ]),
+    ];
   }
   async open(root: string, resume: boolean) {
     if (!binary || this.pty)
@@ -483,7 +598,7 @@ export class Session {
         binary,
         [
           "--settings",
-          JSON.stringify(settings(command, this.memory.contract.allow)),
+          JSON.stringify(settings(command, this.allowed())),
           "--",
           resume
             ? "Resume the current goal from the Moltloop context. Check actual files first."

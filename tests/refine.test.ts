@@ -65,6 +65,7 @@ test("parse reads structured output from the last result event", () => {
   ];
   // Rules that are malformed or too broad are dropped, not passed on.
   expect(parse(chunks, 0)).toEqual({
+    finish: "off",
     reply: "질문",
     goal: "목표",
     criteria: ["로그인 버튼이 보인다"],
@@ -83,6 +84,7 @@ test("parse reads structured output from the last result event", () => {
     criteria: [],
     checks: [],
     allow: [],
+    finish: "off",
     ready: false,
   });
   // Without any completion condition the goal is never ready.

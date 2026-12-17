@@ -7,6 +7,7 @@ import { Promotion } from "./promote";
 import { evaluate } from "./replay";
 import { compose, files, saveImage } from "./attach";
 import { refine, turns } from "./refine";
+import { external, prepare } from "./finish";
 import { assertScope, contract } from "../shared";
 import type { Host } from "./index";
 export const sourceHashes = __SOURCE_HASHES__;
@@ -254,16 +255,45 @@ export function open(host: Host, store: string) {
                 const fresh = name === "start" && !!text.trim();
                 if (fresh && !agreed.criteria.length)
                   throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
+                // Pushing, merging and releasing change the remote: the
+                // person ticks consent for exactly this policy.
+                if (
+                  fresh &&
+                  external(agreed.finish) &&
+                  (extra as { consent?: unknown } | undefined)?.consent !==
+                    agreed.finish
+                )
+                  throw Error(
+                    "원격 저장소를 바꾸는 마무리 정책은 자동 실행 승인을 체크해야 시작합니다",
+                  );
                 // Everything that can fail before Claude starts runs first, so
                 // a failed start keeps the previous goal and the composer.
                 await session.loadPolicy(rules());
+                // A goal with a wrap-up policy gets its own branch and
+                // worktree; the project's checkout is left alone.
+                const workspace =
+                  fresh && agreed.finish
+                    ? await prepare(
+                        root,
+                        session.memory.task + 1,
+                        text.trim(),
+                        agreed.finish,
+                      )
+                    : undefined;
                 if (fresh) {
-                  session.memory.start(text.trim(), agreed);
+                  session.memory.start(text.trim(), agreed, workspace);
                   host.choose(root);
                 }
+                const where = session.policy()?.ws;
+                if (where && !existsSync(where.path))
+                  throw Error(
+                    session.memory.finished
+                      ? "마무리 정책으로 끝나 작업 폴더를 정리한 목표입니다. 새 목표를 시작하세요"
+                      : "목표의 작업 폴더(워크트리)가 없습니다 · " + where.path,
+                  );
                 host.resetTerminal();
                 if (session.memory.goal)
-                  await session.open(root, name === "resume");
+                  await session.open(where?.path ?? root, name === "resume");
               } finally {
                 busy = false;
               }
