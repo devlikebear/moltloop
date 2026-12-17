@@ -213,15 +213,13 @@ export function open(host: Host, store: string) {
             host.close(Number(raw));
             break;
           case "lane-new":
+            // A parallel goal starts the way a new goal does: write it and
+            // refine it first, then settle its folder before starting. The
+            // new lane opens in the shown lane's folder, or the last chosen
+            // one; a shown lane with no folder yet is itself a fresh start.
             if (!busy) {
-              const path = dialog.showOpenDialogSync(win, {
-                properties: ["openDirectory"],
-              })?.[0];
-              // An unchosen placeholder lane becomes the chosen folder.
-              if (path)
-                if (!host.chosen() && !session.pty)
-                  host.select(realpathSync(path));
-                else host.open(realpathSync(path));
+              const path = host.chosen() ? root : host.recent()[0];
+              if (path) host.spawn(path);
             }
             break;
           case "folder":

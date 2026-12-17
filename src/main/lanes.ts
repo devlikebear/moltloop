@@ -1,8 +1,11 @@
 import { canSwitch } from "../shared";
-// Parallel sessions: one lane per folder, each with its own Claude Code PTY.
+// Parallel sessions: one lane per goal, each with its own Claude Code PTY.
 // Lanes keep running in the background while another lane is selected.
+// Several lanes may share a folder; slot tells them apart (0 for the first),
+// so each keeps its own memory and draft.
 type Base = {
   root: string;
+  slot: number;
   pty?: unknown;
   waiting: boolean;
   running: boolean;
@@ -13,28 +16,47 @@ export class Lanes<T extends Base> {
   current: T & { id: number };
   private seq = 0;
   constructor(
-    private make: (root: string) => T,
+    private make: (root: string, slot: number) => T,
     root: string,
-    prior?: { current: number; list: Array<{ id: number; root: string }> },
+    prior?: {
+      current: number;
+      list: Array<{ id: number; root: string; slot?: number }>;
+    },
   ) {
     if (prior) {
-      this.list = prior.list.map(({ root, id }) =>
-        Object.assign(make(root), { id }),
-      );
+      // Managers before slots kept one lane per folder: the free slot is 0.
+      for (const { root, id, slot } of prior.list)
+        this.list.push(
+          Object.assign(make(root, slot ?? this.free(root)), { id }),
+        );
       this.seq = Math.max(...this.list.map((l) => l.id));
       this.current = this.select(prior.current);
     } else this.current = this.add(root);
   }
+  // The lowest slot no lane in the folder uses.
+  private free(root: string, except?: Base) {
+    const used = new Set(
+      this.list
+        .filter((l) => l.root === root && l !== except)
+        .map((l) => l.slot),
+    );
+    let slot = 0;
+    while (used.has(slot)) slot++;
+    return slot;
+  }
   private add(root: string) {
-    const lane = Object.assign(this.make(root), { id: ++this.seq });
+    const lane = Object.assign(this.make(root, this.free(root)), {
+      id: ++this.seq,
+    });
     this.list.push(lane);
     return lane;
   }
   find(root: string) {
     return this.list.find((l) => l.root === root);
   }
-  open(root: string) {
-    this.current = this.find(root) ?? this.add(root);
+  // A new lane in the folder, selected, even if another lane already uses it.
+  spawn(root: string) {
+    this.current = this.add(root);
     return this.current;
   }
   select(id: number) {
@@ -56,9 +78,10 @@ export class Lanes<T extends Base> {
   move(root: string) {
     if (this.current.pty) throw Error("실행 중에는 폴더를 바꿀 수 없습니다");
     if (this.current.root === root) return this.current;
-    if (this.find(root)) throw Error("이미 다른 작업 창에서 연 폴더입니다");
     const index = this.list.indexOf(this.current);
-    const lane = Object.assign(this.make(root), { id: ++this.seq });
+    const lane = Object.assign(this.make(root, this.free(root, this.current)), {
+      id: ++this.seq,
+    });
     this.list[index] = lane;
     this.current = lane;
     return lane;

@@ -664,5 +664,11 @@ main > section:not([data-step="0"]):not([data-step="1"]) .project {
   color: #19362e;
 }
 main > section:not([data-step="0"]):not([data-step="1"]) .composer .where {
-  display: inline;
+  display: inline-block;
+}
+/* Another lane works in the same checkout and no worktree separates them. */
+.composer footer .shared {
+  flex: none;
+  font-size: 13px;
+  color: #9a5b12;
 }

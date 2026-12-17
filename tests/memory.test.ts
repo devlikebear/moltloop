@@ -28,3 +28,13 @@ test("keep explicit decisions and current instructions through long outputs", ()
   expect(a.handoff()).toContain("keep CLI permissions");
   expect(a.handoff()).toContain("preserve existing UI");
 });
+test("a second lane in a folder keeps its own record", () => {
+  const dir = mkdtempSync(tmpdir() + "/molt-");
+  const first = new Memory(dir, "repo1");
+  first.start("first goal");
+  const second = new Memory(dir, "repo1", 1);
+  expect(second.goal).toBe("");
+  second.start("parallel goal");
+  expect(new Memory(dir, "repo1").goal).toBe("first goal");
+  expect(new Memory(dir, "repo1", 1).goal).toBe("parallel goal");
+});
