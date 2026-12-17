@@ -1,5 +1,6 @@
-export function scopeKey(root: string, task: number) {
-  return JSON.stringify([root, task]);
+// slot 0 keeps the key of a folder's first lane as it always was.
+export function scopeKey(root: string, task: number, slot = 0) {
+  return JSON.stringify(slot ? [root, task, slot] : [root, task]);
 }
 export function assertScope(actual: string | undefined, expected: string) {
   if (actual !== expected) throw Error("다른 프로젝트 또는 작업의 입력입니다");
@@ -99,3 +100,13 @@ export type Draft = {
   finish?: string;
   consent?: string;
 };
+// A draft holds something of the goal being written, worth carrying along.
+export function written(draft?: Draft) {
+  if (!draft) return false;
+  const { goal, criteria, checks, allow, answer, goalFiles, chat } = draft;
+  return (
+    [goal, criteria, checks, allow, answer].some((x) => !!x?.trim()) ||
+    !!goalFiles?.length ||
+    !!chat?.length
+  );
+}

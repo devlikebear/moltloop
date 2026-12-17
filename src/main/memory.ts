@@ -18,11 +18,14 @@ export class Memory {
   private path: string;
   private rows: Entry[] = [];
   task = 0;
-  constructor(dir: string, root: string) {
+  // slot: a further lane in the same folder keeps its own record.
+  constructor(dir: string, root: string, slot = 0) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.path = join(
       dir,
-      createHash("sha256").update(root).digest("hex") + ".jsonl",
+      createHash("sha256")
+        .update(slot ? root + "\0" + slot : root)
+        .digest("hex") + ".jsonl",
     );
     if (existsSync(this.path))
       this.rows = readFileSync(this.path, "utf8")

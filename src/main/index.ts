@@ -10,7 +10,7 @@ import { Lanes } from "./lanes";
 import { recent, remember, usable } from "./recent";
 import { snapshot, checkpoint, readJSON, validate } from "./update";
 import { fingerprint } from "./build-id";
-import { scopeKey, type Draft } from "../shared";
+import { scopeKey, written, type Draft } from "../shared";
 import type * as Desktop from "./desktop";
 type View = ReturnType<typeof Desktop.open>;
 export type Host = ReturnType<typeof supervisor>;
@@ -34,7 +34,13 @@ type Transfer = {
   source: string;
   target: string;
   current: number;
-  list: { id: number; root: string; buffer: string; session: Session }[];
+  list: {
+    id: number;
+    root: string;
+    slot?: number;
+    buffer: string;
+    session: Session;
+  }[];
 };
 async function load(dir: string): Promise<typeof Desktop> {
   const url = pathToFileURL(join(dir, "desktop.js")).href;
@@ -80,11 +86,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       rmSync(path, { recursive: true, force: true, maxRetries: 2 });
   }
   let autoCheck = saved?.autoCheck ?? true;
-  // One lane per folder. Every lane owns a Claude Code PTY that keeps running
-  // while another lane is shown; only the shown lane streams to the window.
-  function create(root: string) {
+  // One lane per goal; several may share a folder. Every lane owns a Claude
+  // Code PTY that keeps running while another lane is shown; only the shown
+  // lane streams to the window.
+  function create(root: string, slot: number) {
     const lane = {
       root,
+      slot,
       buffer: "",
       session: undefined as unknown as Session,
       get pty() {
@@ -100,7 +108,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         return lane.session.sending;
       },
     };
-    const task = new Session(new Memory(store, root), refresh, (s) => {
+    const task = new Session(new Memory(store, root, slot), refresh, (s) => {
       lane.buffer = (lane.buffer + s).slice(-200000);
       if (lanes?.current === lane && active && !active.win.isDestroyed())
         active.win.webContents.send("output", s);
@@ -139,7 +147,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   );
   if (saved)
     for (const entry of saved.list) {
-      const lane = lanes.find(entry.root)!;
+      const lane = lanes.list.find((l) => l.id === entry.id)!;
       lane.buffer = entry.buffer;
       lane.session.adopt(entry.session);
     }
@@ -159,19 +167,23 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       source: active.build,
       target: to.build,
       current: lanes.current.id,
-      list: lanes.list.map(({ id, root, buffer, session }) => ({
+      list: lanes.list.map(({ id, root, slot, buffer, session }) => ({
         id,
         root,
+        slot,
         buffer,
         session,
       })),
     });
   }
   const current = () => lanes.current;
+  const keyOf = (lane: ReturnType<typeof create>) =>
+    scopeKey(lane.root, lane.session.memory.task, lane.slot);
   // The lane whose folder is this app's own source, used by self-update.
-  const own = () => lanes.find(home)?.session ?? current().session;
-  const homeScope = () => scopeKey(home, own().memory.task);
-  const scope = () => scopeKey(current().root, current().session.memory.task);
+  const ownLane = () => lanes.find(home) ?? current();
+  const own = () => ownLane().session;
+  const homeScope = () => keyOf(ownLane());
+  const scope = () => keyOf(current());
   const locked = () =>
     phase === "checking" || phase === "preview" || phase === "applying";
   function evidence(event: string, detail = "") {
@@ -198,6 +210,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     const list = lanes.list.map((l) => ({
       id: l.id,
       root: l.root,
+      slot: l.slot,
       status: l.session.status,
       active: !!l.pty,
       attention: l.waiting || !!l.session.reason,
@@ -210,6 +223,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         root,
         recent: folders,
         chosen: folders.includes(root),
+        // Another lane works in this folder too.
+        shared: lanes.list.some((l) => l !== lanes.current && l.root === root),
         user: homedir(),
         lanes: list,
         replay: replaying ? buffer : undefined,
@@ -304,9 +319,19 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   function show() {
     replay();
   }
+  // Changing the folder of an idle lane takes the goal being written along:
+  // a goal is written and refined first, and its folder settled last.
   function select(path: string) {
+    const before = scope();
     lanes.move(path);
     choose(path);
+    const after = scope();
+    const draft = drafts[before];
+    if (before !== after && written(draft)) {
+      drafts[after] = draft;
+      delete drafts[before];
+      checkpoint(prefix + ".json", drafts);
+    }
     show();
   }
   function init(win: BrowserWindow) {
@@ -465,7 +490,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       return;
     }
     for (const lane of lanes.list) {
-      const draft = drafts[scopeKey(lane.root, lane.session.memory.task)];
+      const draft = drafts[keyOf(lane)];
       if (
         draft &&
         [...draft.goalFiles, ...draft.promptFiles].some((f) => !existsSync(f))
@@ -484,7 +509,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         auto: l.session.auto,
         count: l.session.count,
         status: l.session.status,
-        draft: drafts[scopeKey(l.root, l.session.memory.task)],
+        draft: drafts[keyOf(l)],
       })),
       goal: session.memory.goal,
       auto: session.auto,
@@ -555,13 +580,19 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     chosen: () => folders.includes(current().root),
     recent: () => folders,
     choose,
+    // A new lane starts like a new goal, in the given folder; the person
+    // can change the folder before starting it.
+    spawn(path: string) {
+      lanes.spawn(path);
+      show();
+    },
     // A project was chosen for a goal: show its folder (moving the current
-    // lane there, or the lane that already has it), mark it chosen, and put
-    // the goal into that folder's composer.
+    // lane there, or selecting an idle lane that already has it), mark it
+    // chosen, and put the goal into that folder's composer. A folder whose
+    // lane is running gets this lane too: lanes may share a folder.
     project(root: string, goal: string) {
       const open = lanes.find(root);
-      if (open?.pty) throw Error("그 프로젝트에서 이미 목표가 실행 중입니다");
-      if (open) lanes.select(open.id);
+      if (open && !open.pty) lanes.select(open.id);
       else lanes.move(root);
       choose(root);
       if (goal.trim()) {
@@ -576,11 +607,6 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         };
         checkpoint(prefix + ".json", drafts);
       }
-      show();
-    },
-    open(path: string) {
-      lanes.open(path);
-      choose(path);
       show();
     },
     pick(id: number) {

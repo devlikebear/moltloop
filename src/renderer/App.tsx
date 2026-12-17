@@ -125,6 +125,7 @@ function Chips({ files, disabled }: { files: Files; disabled?: boolean }) {
 type Lane = {
   id: number;
   root: string;
+  slot: number;
   status: string;
   active: boolean;
   attention: boolean;
@@ -134,6 +135,7 @@ type State = {
   lanes: Lane[];
   recent: string[];
   chosen: boolean;
+  shared?: boolean;
   user: string;
   changed: string[];
   autoCheck: boolean;
@@ -544,33 +546,37 @@ function Workspace({ s }: { s: State }) {
         <button onClick={() => toggle("memory")}>기억 보기</button>
       </header>
       <nav className="lanes" aria-label="병렬 작업">
-        {s.lanes.map((l) => (
-          <span
-            key={l.id}
-            className="lane"
-            data-current={l.current || undefined}
-            data-active={l.active || undefined}
-            data-attention={l.attention || undefined}
-          >
-            <button
-              title={l.root + " · " + l.status}
-              aria-pressed={l.current}
-              onClick={() => act("lane", String(l.id))}
+        {s.lanes.map((l) => {
+          // Lanes in the same folder are numbered after the first.
+          const label = name(l.root) + (l.slot ? " " + (l.slot + 1) : "");
+          return (
+            <span
+              key={l.id}
+              className="lane"
+              data-current={l.current || undefined}
+              data-active={l.active || undefined}
+              data-attention={l.attention || undefined}
             >
-              <i>●</i> {name(l.root)} <small>{l.status}</small>
-            </button>
-            {!l.active && s.lanes.length > 1 && (
               <button
-                aria-label={name(l.root) + " 작업 창 닫기"}
-                onClick={() => act("lane-close", String(l.id))}
+                title={l.root + " · " + l.status}
+                aria-pressed={l.current}
+                onClick={() => act("lane", String(l.id))}
               >
-                ×
+                <i>●</i> {label} <small>{l.status}</small>
               </button>
-            )}
-          </span>
-        ))}
+              {!l.active && s.lanes.length > 1 && (
+                <button
+                  aria-label={label + " 작업 창 닫기"}
+                  onClick={() => act("lane-close", String(l.id))}
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          );
+        })}
         <button
-          title="다른 폴더에서 Claude Code를 동시에 실행합니다"
+          title="새 목표를 하나 더 열어 Claude Code를 동시에 실행합니다 · 목표를 쓰고 구체화한 뒤 폴더를 정해 시작합니다"
           disabled={s.preview}
           onClick={() => act("lane-new")}
         >
@@ -910,9 +916,24 @@ function Workspace({ s }: { s: State }) {
                   >
                     ＋ 첨부
                   </button>
-                  <span className="where" title={s.root}>
-                    ▱ {name(s.root)}
-                  </span>
+                  {/* The goal is written and refined first; its folder can
+                      still change here before it starts, keeping the draft. */}
+                  <button
+                    className="where quiet"
+                    title={s.root + " · 다른 폴더에서 시작하려면 누르세요"}
+                    disabled={pending || thinking || s.busy || s.preview}
+                    onClick={() => act("folder")}
+                  >
+                    ▱ {name(s.root)} ⌄
+                  </button>
+                  {s.shared && finish === "off" && (
+                    <span
+                      className="shared"
+                      title="다른 작업 창이 같은 폴더에서 작업합니다. 마무리 정책을 켜면 이 목표는 전용 브랜치·워크트리에서 작업합니다"
+                    >
+                      같은 폴더 동시 작업
+                    </span>
+                  )}
                   <span>
                     {!list(criteria).length
                       ? "완료 조건을 정해야 시작합니다"
