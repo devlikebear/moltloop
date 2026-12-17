@@ -6,6 +6,7 @@ import {
   mkdirSync,
   cpSync,
   existsSync,
+  realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
@@ -24,6 +25,12 @@ writeFileSync(
 const {execSync}=require('node:child_process')
 if(process.argv.includes('--json-schema')){
  let input='';process.stdin.setEncoding('utf8').on('data',s=>input+=s).on('end',()=>{
+  if(input.startsWith('Pick the project folder')){
+   require('node:fs').writeFileSync(${JSON.stringify(join(dir, "match.txt"))},input)
+   const hit=input.match(/"id": "([^"]+)",\\s+"name": "finder project"/)
+   console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:hit?{project:hit[1],name:'finder project',reason:'same place'}:{project:'',name:'smoke new',reason:'no fit'}}))
+   return
+  }
   require('node:fs').writeFileSync('refine.txt',input)
   const turns=(input.match(/^\\[Person\\]/gm)||[]).length
   console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?',goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],allow:turns>1?['Bash(npm i -D smoke-pkg)']:[],ready:turns>1}}))
@@ -76,6 +83,8 @@ const instance = await electron.launch({
   args: [resolve("."), "--user-data-dir=" + join(dir, "data")],
   env: {
     ...process.env,
+    // The project registry and new projects stay inside the smoke folder.
+    MOLTLOOP_HOME: dir,
     PATH: live ? process.env.PATH! : dir + ":" + process.env.PATH,
   },
 });
@@ -400,7 +409,11 @@ if (!live) {
     const finder = await electron.launch({
       cwd: "/",
       args: [resolve("."), "--user-data-dir=" + join(dir, "finder-data")],
-      env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+      env: {
+        ...process.env,
+        MOLTLOOP_HOME: dir,
+        PATH: dir + ":" + process.env.PATH,
+      },
     });
     try {
       const p = await finder.firstWindow();
@@ -408,13 +421,71 @@ if (!live) {
       if (first) {
         await stage(p, "프로젝트 선택");
         assert.equal(await p.locator(".composer").count(), 0);
+        // Claude suggests a project from the goal; nothing is created or
+        // chosen until the person confirms.
+        const created = join(dir, "moltloop-projects", "smoke-new");
+        await p.getByLabel("어떤 작업인가요?").fill("rough idea");
+        await p.getByRole("button", { name: /Claude 추천/ }).click();
+        await p.getByText(/no fit/).waitFor();
+        await stage(p, "프로젝트 선택");
+        assert.equal(
+          await p.getByLabel("새 프로젝트 이름").inputValue(),
+          "smoke new",
+        );
+        assert.match(
+          readFileSync(join(dir, "match.txt"), "utf8"),
+          /rough idea$/,
+        );
+        assert.ok(!existsSync(join(dir, "moltloop-projects")));
+        await p.screenshot({ path: join(dir, "project.png") });
+        await p.getByRole("button", { name: "취소", exact: true }).click();
+        assert.ok(!existsSync(join(dir, "moltloop-projects")));
+        await stage(p, "프로젝트 선택");
+        // Confirmed: a new git project is made, chosen, and gets the goal.
+        await p.getByRole("button", { name: /Claude 추천/ }).click();
+        await p.getByRole("button", { name: "만들기", exact: true }).click();
+        await stage(p, "목표 입력");
+        await p.locator(".project", { hasText: "smoke-new" }).waitFor();
+        assert.ok(existsSync(join(created, ".git")));
+        assert.equal(
+          await p.locator(".composer textarea").inputValue(),
+          "rough idea",
+        );
+        const registry = JSON.parse(
+          readFileSync(join(dir, ".moltloop/projects.json"), "utf8"),
+        );
+        assert.ok(
+          registry.some(
+            (x: { root: string; goals: string[] }) =>
+              x.root === realpathSync(created) && x.goals[0] === "rough idea",
+          ),
+          JSON.stringify(registry),
+        );
+        await p.locator(".composer textarea").fill("");
         await finder.evaluate(({ dialog }, path) => {
           dialog.showOpenDialogSync = (() => [path]) as any;
         }, project);
-        await p.getByRole("button", { name: "폴더 선택…" }).click();
+        await p.getByRole("button", { name: "다른 폴더…" }).click();
       }
       await stage(p, "목표 입력");
       await p.locator(".project", { hasText: "finder project" }).waitFor();
+      if (!first) {
+        // A known project fits: Claude names it, and confirming keeps it
+        // chosen and fills the composer.
+        await p.getByLabel("어떤 작업인가요?").fill("finder follow-up");
+        await p.getByRole("button", { name: /Claude 추천/ }).click();
+        await p.getByText(/same place/).waitFor();
+        await stage(p, "목표 입력");
+        await p.getByRole("button", { name: "이 프로젝트로" }).click();
+        await p
+          .locator(".composer textarea", { hasText: "finder follow-up" })
+          .waitFor();
+        assert.match(
+          await p.locator(".composer textarea").inputValue(),
+          /finder follow-up/,
+        );
+        await p.locator(".project", { hasText: "finder project" }).waitFor();
+      }
       await p.locator(".composer textarea").waitFor();
       if (first) {
         // The goal runs in the chosen folder and Claude Code's hooks reach
