@@ -8,6 +8,7 @@ import { evaluate } from "./replay";
 import { compose, files, saveImage } from "./attach";
 import { refine, turns } from "./refine";
 import { external, prepare } from "./finish";
+import { Projects, apply, choice, claudeAsk, suggest } from "./projects";
 import { assertScope, contract } from "../shared";
 import type { Host } from "./index";
 export const sourceHashes = __SOURCE_HASHES__;
@@ -135,6 +136,57 @@ export function open(host: Host, store: string) {
     },
   );
   ipc.on("refine-cancel", () => refining?.abort());
+  // Project registry: names and recent goals of the folders the person chose,
+  // used to suggest a folder for a goal. suggest only proposes; use applies
+  // the person's confirmed choice (creating a folder only for kind "new").
+  const projects = new Projects();
+  const remember = (path: string, goal = "") => {
+    try {
+      projects.register(path);
+      if (goal.trim()) projects.touch(path, goal);
+    } catch {}
+  };
+  let matching: AbortController | undefined;
+  const clip = (v: unknown, max: number) =>
+    typeof v === "string" ? v.slice(0, max) : "";
+  ipc.handle(
+    "project",
+    async (_, action: string, key: string, payload: unknown) => {
+      if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
+      assertScope(key, host.scope());
+      if (action === "list")
+        return { list: projects.list(), base: projects.base };
+      if (host.locked()) throw Error("버전 검증을 먼저 마무리하세요");
+      if (host.session.pty || busy) throw Error("실행 중인 목표가 있습니다");
+      if (action === "suggest") {
+        // Every recent folder is a candidate, registered or not.
+        for (const path of host.recent()) remember(path);
+        matching?.abort();
+        const job = new AbortController();
+        matching = job;
+        try {
+          return await suggest(
+            clip(payload, 4000),
+            projects.list(),
+            claudeAsk,
+            job.signal,
+          );
+        } finally {
+          if (matching === job) matching = undefined;
+        }
+      }
+      if (action === "use") {
+        const p = (payload ?? {}) as { choice?: unknown; goal?: unknown };
+        const goal = clip(p.goal, 8000);
+        const project = apply(projects, choice(p.choice));
+        if (goal.trim()) projects.touch(project.root, goal);
+        host.project(project.root, goal);
+        return project;
+      }
+      throw Error("알 수 없는 프로젝트 요청입니다");
+    },
+  );
+  ipc.on("project-cancel", () => matching?.abort());
   ipc.on("input", (_, s, key) => {
     if (host.owns(win) && key === host.scope()) {
       host.session.typed(s);
@@ -236,7 +288,9 @@ export function open(host: Host, store: string) {
                   properties: ["openDirectory", "createDirectory"],
                 })?.[0];
               if (path) {
-                host.select(realpathSync(path));
+                const real = realpathSync(path);
+                host.select(real);
+                remember(real);
               }
             }
             break;
@@ -281,6 +335,7 @@ export function open(host: Host, store: string) {
                 if (fresh) {
                   session.memory.start(text.trim(), agreed, workspace);
                   host.choose(root);
+                  remember(root, raw);
                 }
                 const where = session.policy()?.ws;
                 if (where && !existsSync(where.path))
@@ -349,6 +404,7 @@ export function open(host: Host, store: string) {
   win.once("closed", () => {
     controller?.abort();
     refining?.abort();
+    matching?.abort();
   });
   return {
     win,

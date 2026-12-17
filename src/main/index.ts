@@ -586,6 +586,29 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       lanes.spawn(path);
       show();
     },
+    // A project was chosen for a goal: show its folder (moving the current
+    // lane there, or selecting an idle lane that already has it), mark it
+    // chosen, and put the goal into that folder's composer. A folder whose
+    // lane is running gets this lane too: lanes may share a folder.
+    project(root: string, goal: string) {
+      const open = lanes.find(root);
+      if (open && !open.pty) lanes.select(open.id);
+      else lanes.move(root);
+      choose(root);
+      if (goal.trim()) {
+        const key = scope();
+        drafts[key] = {
+          message: "",
+          note: "",
+          promptFiles: [],
+          goalFiles: [],
+          ...(drafts[key] as Draft | undefined),
+          goal,
+        };
+        checkpoint(prefix + ".json", drafts);
+      }
+      show();
+    },
     pick(id: number) {
       if (lanes.current.id === id) return;
       lanes.select(id);

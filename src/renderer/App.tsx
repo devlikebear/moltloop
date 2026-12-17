@@ -181,6 +181,15 @@ type State = {
 // Claude, agree on completion and verification terms, then run. One stage
 // is current at a time.
 const STEPS = ["프로젝트 선택", "목표 입력", "구체화", "조건 합의", "실행 중"];
+type Project = { id: string; name: string; root: string; goals: string[] };
+type Suggestion = { project?: Project; name: string; reason: string };
+// Finding the project for a goal in the project step. Nothing is created or
+// switched until the person confirms: an existing project Claude suggested,
+// or a new project (a git folder under the projects base) with a name.
+type Finding =
+  | { phase: "finding" }
+  | { phase: "confirm"; suggestion: Suggestion & { project: Project } }
+  | { phase: "new"; name: string; reason: string };
 function Steps({ step }: { step: number }) {
   return (
     <ol className="steps" aria-label="진행 단계">
@@ -321,9 +330,19 @@ function Workspace({ s }: { s: State }) {
     s.installed &&
     s.chosen &&
     !!goal.trim();
+  const projectable = enabled && typeof window.loop.project === "function";
+  const [topic, setTopic] = useState(""),
+    [finding, find] = useState<Finding>(),
+    [base, setBase] = useState("");
+  // While a found project waits for consent, confirming it is the one
+  // primary action.
+  const confirming =
+    step <= 1 && (finding?.phase === "confirm" || finding?.phase === "new");
+  const lock0 = pending || thinking || s.busy || s.preview;
   // Exactly one primary action per stage.
-  const lead =
-    step === 0
+  const lead = confirming
+    ? "project"
+    : step === 0
       ? "folder"
       : step === 2
         ? "answer"
@@ -333,6 +352,56 @@ function Workspace({ s }: { s: State }) {
             ? "resume"
             : "refine";
   const tone = (key: string) => (lead === key ? "primary" : "quiet");
+  useEffect(() => {
+    if (!projectable || s.preview) return;
+    window.loop
+      .project("list", s.scope)
+      .then((r: { base: string }) => setBase(r.base))
+      .catch(() => {});
+    return () => window.loop.projectCancel?.();
+  }, []);
+  async function suggestProject() {
+    const text = topic.trim() || goal.trim();
+    if (!text || finding || lock0) return;
+    if (!topic.trim()) setTopic(text);
+    find({ phase: "finding" });
+    try {
+      const r: Suggestion = await window.loop.project("suggest", s.scope, text);
+      find((f) =>
+        f?.phase !== "finding"
+          ? f
+          : r.project
+            ? { phase: "confirm", suggestion: { ...r, project: r.project } }
+            : { phase: "new", name: r.name, reason: r.reason },
+      );
+    } catch (e) {
+      find((f) => (f?.phase === "finding" ? undefined : f));
+      report(reason(e));
+    }
+  }
+  function cancelFinding() {
+    window.loop.projectCancel?.();
+    find(undefined);
+  }
+  // Apply the confirmed choice. The main process selects the folder and
+  // carries the typed goal into its composer; this view is then replaced.
+  async function useProject(
+    choice: { kind: "project"; id: string } | { kind: "new"; name: string },
+  ) {
+    if (pending) return;
+    lock(true);
+    try {
+      await window.loop.project("use", s.scope, {
+        choice,
+        goal: topic.trim() || goal.trim(),
+      });
+      find(undefined);
+    } catch (e) {
+      report(reason(e));
+    } finally {
+      lock(false);
+    }
+  }
   useEffect(() => {
     if (!tab) return;
     const close = (e: KeyboardEvent) => {
@@ -658,6 +727,136 @@ function Workspace({ s }: { s: State }) {
                   </li>
                 ))}
               </ul>
+            )}
+            {projectable && !finding && (
+              <form
+                className="finder"
+                aria-label="목표로 프로젝트 찾기"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  suggestProject();
+                }}
+              >
+                <input
+                  aria-label="어떤 작업인가요?"
+                  placeholder="어떤 작업인가요? · Claude가 맞는 프로젝트를 찾거나 새로 만듭니다"
+                  value={topic}
+                  readOnly={lock0}
+                  onChange={(e) => setTopic(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  className="quiet"
+                  disabled={
+                    lock0 || !s.installed || !(topic.trim() || goal.trim())
+                  }
+                >
+                  Claude 추천　✦
+                </button>
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={lock0}
+                  onClick={() =>
+                    find({
+                      phase: "new",
+                      name: topic.trim().split(/\s+/).slice(0, 4).join(" "),
+                      reason: "",
+                    })
+                  }
+                >
+                  새 프로젝트…
+                </button>
+              </form>
+            )}
+            {finding && (
+              <div className="decide" aria-label="프로젝트 확인">
+                {finding.phase === "finding" && (
+                  <p>Claude가 맞는 프로젝트를 찾고 있습니다…</p>
+                )}
+                {finding.phase === "confirm" && (
+                  <p>
+                    추천 · <b>{finding.suggestion.project.name}</b>{" "}
+                    <code title={finding.suggestion.project.root}>
+                      {tilde(finding.suggestion.project.root)}
+                    </code>
+                    {finding.suggestion.reason && (
+                      <span> · {finding.suggestion.reason}</span>
+                    )}
+                  </p>
+                )}
+                {finding.phase === "new" && (
+                  <>
+                    <p>
+                      {finding.reason ? finding.reason + " · " : ""}새
+                      프로젝트를 {base ? tilde(base) + "/" : ""}에 git 저장소로
+                      만듭니다
+                    </p>
+                    <input
+                      aria-label="새 프로젝트 이름"
+                      placeholder="새 프로젝트 이름"
+                      value={finding.name}
+                      readOnly={pending}
+                      onChange={(e) =>
+                        find({ ...finding, name: e.target.value })
+                      }
+                    />
+                  </>
+                )}
+                <footer>
+                  {finding.phase === "confirm" && (
+                    <>
+                      <button
+                        className={tone("project")}
+                        disabled={pending}
+                        onClick={() =>
+                          useProject({
+                            kind: "project",
+                            id: finding.suggestion.project.id,
+                          })
+                        }
+                      >
+                        이 프로젝트로
+                      </button>
+                      <button
+                        className="quiet"
+                        disabled={pending}
+                        onClick={() =>
+                          find({
+                            phase: "new",
+                            name: topic
+                              .trim()
+                              .split(/\s+/)
+                              .slice(0, 4)
+                              .join(" "),
+                            reason: "",
+                          })
+                        }
+                      >
+                        새 프로젝트로 만들기
+                      </button>
+                    </>
+                  )}
+                  {finding.phase === "new" && (
+                    <button
+                      className={tone("project")}
+                      disabled={pending || !finding.name.trim()}
+                      onClick={() =>
+                        useProject({ kind: "new", name: finding.name.trim() })
+                      }
+                    >
+                      만들기
+                    </button>
+                  )}
+                  <button
+                    className="quiet"
+                    disabled={pending}
+                    onClick={cancelFinding}
+                  >
+                    취소
+                  </button>
+                </footer>
+              </div>
             )}
           </div>
           {s.chosen && s.goal && (

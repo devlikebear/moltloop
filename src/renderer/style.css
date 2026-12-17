@@ -652,6 +652,44 @@ article[data-finished] b {
   padding: 6px 10px;
   font-size: 13px;
 }
+/* Finding a project from a goal: one line to ask Claude or name a new
+   project, then a confirmation before anything is created or switched. */
+.project .finder,
+.project .decide {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  border-top: 1px solid #e6eee8;
+  padding-top: 10px;
+}
+.project .finder input,
+.project .decide input {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.project .finder button,
+.project .decide button {
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.project .decide p {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 14px;
+  color: #33493f;
+}
+.project .decide p code {
+  font-size: 12px;
+}
+.project .decide footer {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
 /* Once the goal is being refined the project card gives its room to the
    conversation; the composer footer keeps naming the folder. */
 main > section:not([data-step="0"]):not([data-step="1"]) .project {
