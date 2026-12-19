@@ -58,7 +58,9 @@ npm run dev
 npm run package
 ```
 
-빌드한 뒤 electron-builder로 `release/mac-arm64/Moltloop.app`과 `release/Moltloop-0.1.0-arm64.dmg`를 만듭니다. Apple Silicon 전용이고, 임시 서명(`identity: "-"`)만 하며 공증하지 않습니다. 그래서 다른 Mac에서 처음 열 때는 Gatekeeper 경고가 뜹니다. 설치하려면 실행 중인 Moltloop을 종료하고 `Moltloop.app`을 `/Applications`에 복사합니다. 앱을 닫으면 실행 중인 Claude 터미널도 종료되니, 작업이 없을 때 교체하세요.
+빌드한 뒤 electron-builder로 `release/mac-arm64/Moltloop.app`과 `release/Moltloop-0.1.0-arm64.dmg`를 만듭니다. Apple Silicon 전용이고, 키체인에 있는 Developer ID Application 인증서로 서명하며 공증하지 않습니다. 그래서 다른 Mac에서 처음 열 때는 Gatekeeper 경고가 뜹니다. 설치하려면 실행 중인 Moltloop을 종료하고 `Moltloop.app`을 `/Applications`에 복사합니다. 앱을 닫으면 실행 중인 Claude 터미널도 종료되니, 작업이 없을 때 교체하세요.
+
+macOS는 화면 기록과 손쉬운 사용 권한을 앱 서명에 묶어 저장합니다. 같은 인증서로 서명하면 새로 빌드해 설치해도 권한이 유지됩니다. 인증서가 없으면 `npm run package -- -c.mac.identity=-`로 임시 서명하세요. 임시 서명한 앱은 빌드마다 다른 앱으로 취급되어, 설정에 권한이 켜져 있어도 거부될 수 있습니다. 이때는 `tccutil reset ScreenCapture com.moltloop.app`과 `tccutil reset Accessibility com.moltloop.app`으로 초기화한 뒤 권한을 다시 켜고 앱을 재실행합니다.
 
 아이콘은 `build/icon.png`와 `build/icon.icns`입니다. `GEMINI_API_KEY=... npx tsx scripts/icon.ts`로 Gemini 이미지 모델에서 새로 만들 수 있습니다. 개발 실행(`npm run dev`)에서도 Dock에 이 아이콘이 보입니다.
 
