@@ -35,12 +35,16 @@ function Workspace({ s }: { s: AppState }) {
   const enabled =
     matchBuild(s.build, window.loop.build, __BUILD_ID__) &&
     [pick, paste, pathOf].every((fn) => typeof fn === "function");
-  const act = (name: ActName, text?: string, files?: string[]) =>
-    invoke(name, text, files, s.scope).catch((e) => {
+  const f = useForm(s, report, enabled);
+  const act = (name: ActName, text?: string, files?: string[]) => {
+    // The goal being written moves along to the new folder: main must have
+    // the latest draft before it changes the folder.
+    if (name === "folder") f.draft.flush();
+    return invoke(name, text, files, s.scope).catch((e) => {
       report(String(e));
       return false;
     });
-  const f = useForm(s, report, enabled);
+  };
   const closeDrawer = useCallback(() => show(""), []);
   const agreed = list(f.criteria).length > 0,
     ready = !!f.chat.at(-1)?.ready;
@@ -175,6 +179,7 @@ function Workspace({ s }: { s: AppState }) {
             <GoalSetup
               s={s}
               f={f}
+              act={act}
               enabled={enabled}
               pending={pending}
               thinking={thinking}

@@ -1,5 +1,6 @@
-export function scopeKey(root: string, task: number) {
-  return JSON.stringify([root, task]);
+// slot 0 keeps the key of a folder's first lane as it always was.
+export function scopeKey(root: string, task: number, slot = 0) {
+  return JSON.stringify(slot ? [root, task, slot] : [root, task]);
 }
 export function assertScope(actual: string | undefined, expected: string) {
   if (actual !== expected) throw Error("다른 프로젝트 또는 작업의 입력입니다");
@@ -105,6 +106,16 @@ export type Draft = {
   finish?: string;
   consent?: string;
 };
+// A draft holds something of the goal being written, worth carrying along.
+export function written(draft?: Draft) {
+  if (!draft) return false;
+  const { goal, criteria, checks, allow, answer, goalFiles, chat } = draft;
+  return (
+    [goal, criteria, checks, allow, answer].some((x) => !!x?.trim()) ||
+    !!goalFiles?.length ||
+    !!chat?.length
+  );
+}
 // Policies that push, open, merge or release on the remote: they change
 // something outside this computer and need the person's explicit consent.
 export const isRemoteFinish = (finish: Finish | string | undefined) =>
@@ -153,6 +164,7 @@ export const stripAttached = (goal: string) => goal.split(ATTACH_MARKER)[0];
 export type LaneSummary = {
   id: number;
   root: string;
+  slot: number;
   status: string;
   active: boolean;
   attention: boolean;
@@ -238,6 +250,8 @@ export type AppState = WindowDetails & {
   root: string;
   recent: string[];
   chosen: boolean;
+  // Another lane works in this folder too.
+  shared: boolean;
   user: string;
   lanes: LaneSummary[];
   replay?: string;

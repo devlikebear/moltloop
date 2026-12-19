@@ -90,3 +90,14 @@ test("histories written before finished rows still read as finished", () => {
   reopened.finish("완료 보고 · 검증 결과 검토");
   expect(new Memory(dir, "repo").finished).toBe("완료 보고 · 검증 결과 검토");
 });
+
+test("a second lane in a folder keeps its own record", () => {
+  const dir = mkdtempSync(tmpdir() + "/molt-");
+  const first = new Memory(dir, "repo1");
+  first.start("first goal");
+  const second = new Memory(dir, "repo1", 1);
+  expect(second.goal).toBe("");
+  second.start("parallel goal");
+  expect(new Memory(dir, "repo1").goal).toBe("first goal");
+  expect(new Memory(dir, "repo1", 1).goal).toBe("parallel goal");
+});

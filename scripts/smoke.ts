@@ -226,16 +226,18 @@ try {
     assert.ok(context.includes(JSON.stringify(shot).slice(1, -1)), context);
     assert.match(context, /paste-[0-9a-f]{16}\.png/);
     assert.ok(!context.includes("spec.md"));
-    // Parallel lane: a second folder runs its own session while the first
-    // keeps running in the background.
+    // Parallel lane: a second goal runs its own session while the first
+    // keeps running in the background. It starts like a new goal, in the
+    // same folder and without a folder dialog: write and refine it first,
+    // then move it to another folder before starting.
     const second = join(dir, "second");
     mkdirSync(second);
-    await instance.evaluate(({ dialog }, path) => {
-      dialog.showOpenDialogSync = (() => [path]) as any;
-    }, second);
     await click("＋ 병렬 작업");
+    await p.locator(".lane[data-current]", { hasText: / 2/ }).waitFor();
+    assert.equal(await p.locator(".lane").count(), 2);
     // Refine the goal with Claude before starting it.
     const box = p.locator(".composer textarea");
+    assert.equal(await box.inputValue(), "");
     await box.fill("rough idea");
     await stage("목표 입력");
     await click("AI와 구체화");
@@ -243,7 +245,7 @@ try {
     await stage("구체화");
     assert.equal(await box.inputValue(), "draft goal");
     assert.match(
-      readFileSync(join(second, "refine.txt"), "utf8"),
+      readFileSync(join(dir, "refine.txt"), "utf8"),
       /\[Person\] rough idea$/,
     );
     await box.fill("draft goal edited");
@@ -259,7 +261,7 @@ try {
       await p.locator(".contract textarea").nth(2).inputValue(),
       "Bash(npm i -D smoke-pkg)",
     );
-    const sent = readFileSync(join(second, "refine.txt"), "utf8");
+    const sent = readFileSync(join(dir, "refine.txt"), "utf8");
     assert.match(sent, /may have edited it\):\ndraft goal edited/);
     assert.match(sent, /\[You\] question 1\?\n\[Person\] yes$/);
     assert.equal(await box.inputValue(), "smoke goal parallel refined");
@@ -280,6 +282,19 @@ try {
     await inView();
     await p.screenshot({ path: join(dir, "long.png") });
     await p.locator(".contract textarea").nth(0).fill("refined criterion");
+    // The folder is settled last: the refined goal moves along with it.
+    await instance.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialogSync = (() => [path]) as any;
+    }, second);
+    await p.locator(".composer .where").click();
+    await p.locator(".lane[data-current]", { hasText: "second" }).waitFor();
+    assert.equal(await p.locator(".lane").count(), 2);
+    assert.equal(await box.inputValue(), "smoke goal parallel refined");
+    assert.equal(
+      await p.locator(".contract textarea").nth(0).inputValue(),
+      "refined criterion",
+    );
+    await stage("조건 합의");
     await click("새 목표");
     await p.locator(".refine").waitFor({ state: "detached" });
     await view.getByText(/후속 지시/).waitFor();

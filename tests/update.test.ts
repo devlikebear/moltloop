@@ -1,6 +1,12 @@
 import { expect, test } from "vitest";
 import { next } from "../src/main/goal";
-import { scopeKey, assertScope, matchBuild, canSwitch } from "../src/shared";
+import {
+  scopeKey,
+  assertScope,
+  matchBuild,
+  canSwitch,
+  written,
+} from "../src/shared";
 import { fingerprint } from "../src/main/build-id";
 import {
   mkdtempSync,
@@ -70,4 +76,25 @@ test("JSON files are written atomically and read defensively", () => {
   expect(readFileSync(nested, "utf8")).toBe("x");
   expect(readdirSync(join(dir, "a", "b"))).toEqual(["list.json"]);
   expect(() => writeAtomic(join(dir, "missing", "f"), "x")).toThrow();
+});
+test("lanes sharing a folder get their own scope, the first keeps its key", () => {
+  expect(scopeKey("/a", 1, 0)).toBe(scopeKey("/a", 1));
+  expect(scopeKey("/a", 1)).toBe('["/a",1]');
+  expect(() => assertScope(scopeKey("/a", 1, 1), scopeKey("/a", 1))).toThrow();
+});
+test("only a draft with something written is carried to another folder", () => {
+  const empty = {
+    goal: "",
+    message: "",
+    note: "",
+    goalFiles: [],
+    promptFiles: [],
+  };
+  expect(written(undefined)).toBe(false);
+  expect(written({ ...empty, goal: "  " })).toBe(false);
+  expect(written({ ...empty, message: "follow-up only" })).toBe(false);
+  expect(written({ ...empty, goal: "fix it" })).toBe(true);
+  expect(written({ ...empty, criteria: "tests pass" })).toBe(true);
+  expect(written({ ...empty, chat: [{ role: "user", text: "x" }] })).toBe(true);
+  expect(written({ ...empty, goalFiles: ["/a.png"] })).toBe(true);
 });

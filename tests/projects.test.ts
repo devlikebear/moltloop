@@ -102,7 +102,13 @@ test("matching only suggests; nothing is created or switched before consent", as
   projects.touch(a, "결제 페이지 추가");
   const before = readFileSync(projects.file, "utf8");
   const lanes = new Lanes(
-    (root) => ({ root, waiting: false, running: false, sending: false }),
+    (root, slot) => ({
+      root,
+      slot,
+      waiting: false,
+      running: false,
+      sending: false,
+    }),
     "/current",
   );
   const ask = vi.fn<Ask>(async (prompt) => {
@@ -137,7 +143,7 @@ test("matching only suggests; nothing is created or switched before consent", as
   // Only the confirmed choice creates the folder; the lane then opens there.
   const made = apply(projects, choice({ kind: "new", name: miss.name }));
   expect(existsSync(join(made.root, ".git"))).toBe(true);
-  lanes.open(made.root);
+  lanes.move(made.root);
   expect(lanes.current.root).toBe(made.root);
 });
 test("parseMatch proposes a new project for unknown or empty answers", () => {

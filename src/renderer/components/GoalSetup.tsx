@@ -1,7 +1,7 @@
 import type { AppState, Turn } from "../../shared";
 import { isRemoteFinish } from "../../shared";
 import type { Form } from "../hooks/useForm";
-import { list, name, reason } from "../ui";
+import { list, name, reason, type Act } from "../ui";
 import { Chips } from "./Chips";
 import { ContractFields } from "./ContractFields";
 import { RefineChat } from "./RefineChat";
@@ -9,6 +9,7 @@ import { RefineChat } from "./RefineChat";
 export function GoalSetup({
   s,
   f,
+  act,
   enabled,
   pending,
   thinking,
@@ -19,6 +20,7 @@ export function GoalSetup({
 }: {
   s: AppState;
   f: Form;
+  act: Act;
   enabled: boolean;
   pending: boolean;
   thinking: boolean;
@@ -119,9 +121,24 @@ export function GoalSetup({
           >
             ＋ 첨부
           </button>
-          <span className="where" title={s.root}>
-            ▱ {name(s.root)}
-          </span>
+          {/* The goal is written and refined first; its folder can still
+              change here before it starts, keeping the draft. */}
+          <button
+            className="where quiet"
+            title={s.root + " · 다른 폴더에서 시작하려면 누르세요"}
+            disabled={pending || thinking || s.busy || s.preview}
+            onClick={() => act("folder")}
+          >
+            ▱ {name(s.root)} ⌄
+          </button>
+          {s.shared && finish === "off" && (
+            <span
+              className="shared"
+              title="다른 작업 창이 같은 폴더에서 작업합니다. 마무리 정책을 켜면 이 목표는 전용 브랜치·워크트리에서 작업합니다"
+            >
+              같은 폴더 동시 작업
+            </span>
+          )}
           <span>
             {!list(criteria).length
               ? "완료 조건을 정해야 시작합니다"
