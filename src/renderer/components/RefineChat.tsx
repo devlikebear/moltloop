@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Form } from "../hooks/useForm";
+import { Markdown } from "./Markdown";
 // The goal refinement conversation with Claude.
 export function RefineChat({
   f,
@@ -25,11 +26,11 @@ export function RefineChat({
         {chat.map((t, i) => (
           <li key={i} data-role={t.role}>
             <small>{t.role === "user" ? "나" : "Claude"}</small>
-            {t.text}
+            {t.role === "user" ? t.text : <Markdown text={t.text} />}
             {t.ready && i === chat.length - 1 && (
               <em>
-                목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건, 검증 명령,
-                사전 허용 명령을 확인하고 새 목표 시작을 누르세요
+                목표와 조건이 준비됐습니다 · 목표, 완료 조건, 검증 명령, 사전
+                허용 명령을 확인하고 새 목표 시작을 누르세요
               </em>
             )}
           </li>

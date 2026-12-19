@@ -19,6 +19,25 @@ const fixed = readFileSync("fixtures/initial.txt", "utf8").replace(
   "return 'retry'",
   "return history.slice(-3).filter(x => x === last).length === 3 ? 'replan' : 'retry'",
 );
+// A reply using every supported Markdown element, plus content that must
+// stay inert: raw HTML, a remote image and a link.
+const MARKDOWN = [
+  "## Reply heading",
+  "A **bold** word and `inline code` here.",
+  "- first\n- second",
+  "1. one\n2. two",
+  "```ts\nconst block = 1;\n```",
+  "> quoted",
+  "| Col | Val |\n| --- | --- |\n| a | b |",
+  "[docs](https://example.com/docs) ![remote picture](https://example.com/x.png)",
+  'inline <img src="x" onerror="window.pwned=1"> html',
+  '<img src="x" onerror="window.pwned=1">',
+  "<script>window.pwned=1</script>",
+  ...Array.from(
+    { length: 12 },
+    (_, i) => `Paragraph ${i} ` + "text ".repeat(60),
+  ),
+].join("\n\n");
 writeFileSync(
   join(dir, "claude"),
   `#!/usr/bin/env node
@@ -33,7 +52,7 @@ if(process.argv.includes('--json-schema')){
   }
   require('node:fs').writeFileSync('refine.txt',input)
   const turns=(input.match(/^\\[Person\\]/gm)||[]).length
-  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?',goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],allow:turns>1?['Bash(npm i -D smoke-pkg)']:[],ready:turns>1}}))
+  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?'+(input.includes('smoke-markdown')?'\\n\\n'+${JSON.stringify(MARKDOWN)}:''),goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],allow:turns>1?['Bash(npm i -D smoke-pkg)']:[],ready:turns>1}}))
  })
  return
 }
@@ -661,4 +680,241 @@ if (!live) {
     await app.close();
   }
   console.log("PASS finish policy");
+}
+if (!live) {
+  // The goal setup screen: Claude's replies render as Markdown with nothing
+  // in them executed, and the layout uses the window at every size.
+  const project = join(dir, "layout project");
+  mkdirSync(project);
+  const app = await electron.launch({
+    cwd: project,
+    args: [resolve("."), "--user-data-dir=" + join(dir, "layout-data")],
+    env: {
+      ...process.env,
+      MOLTLOOP_HOME: dir,
+      PATH: dir + ":" + process.env.PATH,
+    },
+  });
+  try {
+    const p = await app.firstWindow();
+    p.setDefaultTimeout(8000);
+    const requests: string[] = [];
+    p.on("request", (r) => requests.push(r.url()));
+    const goal = p.locator(".composer textarea"),
+      criteria = p.locator(".contract textarea").nth(0),
+      begin = p.getByRole("button", { name: /새 목표 시작/ }),
+      answer = p.getByLabel("구체화 답변");
+    const box = async (el: ReturnType<Page["locator"]>) =>
+      (await el.boundingBox())!;
+    const visible = async (
+      label: string,
+      els: ReturnType<Page["locator"]>[],
+    ) => {
+      const size = await p.evaluate(() => [innerWidth, innerHeight]);
+      for (const el of els) {
+        const b = await box(el);
+        assert.ok(
+          b.x >= 0 &&
+            b.y >= 0 &&
+            b.x + b.width <= size[0] &&
+            b.y + b.height <= size[1],
+          `${label}: ${el} ${JSON.stringify(b)}`,
+        );
+        // Not clipped by a scrolling ancestor or covered either.
+        assert.ok(
+          await el.evaluate((e) => {
+            const r = e.getBoundingClientRect();
+            return [r.top + 3, r.bottom - 3].every((y) =>
+              e.contains(document.elementFromPoint(r.left + r.width / 2, y)),
+            );
+          }),
+          `${label}: ${el} is clipped`,
+        );
+      }
+    };
+    const noSideScroll = async (label: string) =>
+      assert.deepEqual(
+        await p.evaluate(() =>
+          [
+            document.documentElement,
+            ...Array.from(
+              document.querySelectorAll(
+                "main, main > section, .setup, .composer, .contract, .refine, .refine > ol",
+              ),
+            ),
+          ]
+            .filter((e) => e.scrollWidth > e.clientWidth)
+            .map((e) => e.className || e.tagName),
+        ),
+        [],
+        label,
+      );
+    // The most crowded case: an earlier goal to resume is listed as well.
+    await goal.fill("smoke goal layout");
+    await criteria.fill("layout criterion");
+    await begin.click();
+    await p
+      .locator("main > :not(.lanes)")
+      .getByText(/후속 지시/)
+      .waitFor();
+    await p.getByRole("button", { name: "종료" }).click();
+    await p.locator("main > section article").waitFor();
+    // Without a conversation: one column across the window.
+    for (const [width, height] of [
+      [840, 670],
+      [1600, 1000],
+    ]) {
+      await p.setViewportSize({ width, height });
+      await visible(`plain ${width}`, [goal, begin]);
+      await noSideScroll(`plain ${width}`);
+      const a = await box(p.locator(".composer")),
+        b = await box(p.locator(".contract"));
+      // A classic scrollbar takes its width from the section, not the margin.
+      const inner = await p
+        .locator("main > section")
+        .evaluate((e) => e.clientWidth);
+      assert.ok(a.x <= 32 && inner - a.x - a.width <= 32, JSON.stringify(a));
+      assert.ok(b.y >= a.y + a.height, "terms are below the goal");
+      await p.screenshot({ path: join(dir, `plain-${width}.png`) });
+    }
+    const files = ["a", "b", "c", "d"].map((x) =>
+      join(dir, `attachment with a long name ${x}.txt`),
+    );
+    files.forEach((path) => writeFileSync(path, "x"));
+    await app.evaluate(({ dialog }, list) => {
+      dialog.showOpenDialogSync = (() => list) as any;
+    }, files);
+    await p.getByRole("button", { name: "＋ 첨부" }).click();
+    await p.locator(".chips li").nth(3).waitFor();
+    await goal.fill("smoke-markdown **mine**\nsecond line\n\nfourth line");
+    await p.getByRole("button", { name: /AI와 구체화/ }).click();
+    await p.getByText("question 1?").waitFor();
+    // The person's own text stays plain, with its line breaks.
+    const mine = p.locator('.refine > ol > li[data-role="user"]').first();
+    assert.match(
+      await mine.innerText(),
+      /smoke-markdown \*\*mine\*\*\nsecond line\n\nfourth line$/,
+    );
+    assert.equal(await mine.locator("strong, p").count(), 0);
+    const reply = p.locator('.refine > ol > li[data-role="ai"]').first();
+    for (const [selector, text] of [
+      ["h2", "Reply heading"],
+      ["strong", "bold"],
+      ["p > code", "inline code"],
+      ["ul > li", "first"],
+      ["ol > li", "one"],
+      ["pre > code", "const block = 1;"],
+      ["blockquote", "quoted"],
+      ["table th", "Col"],
+      ["table td", "a"],
+    ])
+      assert.equal(
+        (await reply.locator(selector).first().innerText()).trim(),
+        text,
+      );
+    const shown = await reply.innerText();
+    assert.doesNotMatch(shown, /\*\*|`/);
+    // List markers show and app-wide element rules do not leak in.
+    assert.deepEqual(
+      await reply.evaluate((li) =>
+        [
+          ["ul", "list-style-type"],
+          ["ol", "list-style-type"],
+          ["strong", "max-height"],
+          ["ul > li", "background-color"],
+          ["p", "white-space-collapse"],
+        ].map(([selector, property]) =>
+          getComputedStyle(li.querySelector(selector)!).getPropertyValue(
+            property,
+          ),
+        ),
+      ),
+      ["disc", "decimal", "none", "rgba(0, 0, 0, 0)", "collapse"],
+    );
+    // Raw HTML stays text; links and images load and open nothing.
+    assert.equal(
+      await p.locator(".refine :is(img, script, a, iframe)").count(),
+      0,
+    );
+    assert.ok(shown.includes('<img src="x" onerror="window.pwned=1">'), shown);
+    assert.ok(shown.includes("docs (https://example.com/docs)"), shown);
+    assert.ok(shown.includes("remote picture"), shown);
+    assert.equal(await p.evaluate(() => (window as any).pwned), undefined);
+    assert.ok(!requests.some((u) => u.includes("example.com")));
+    assert.equal(
+      await p
+        .locator('meta[http-equiv="Content-Security-Policy"]')
+        .getAttribute("content"),
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://localhost:*; script-src 'self' 'unsafe-inline'",
+    );
+    await reply.evaluate((li) => li.scrollIntoView({ block: "start" }));
+    await p.screenshot({ path: join(dir, "markdown.png") });
+    // A long conversation and long terms.
+    for (const n of [2, 3]) {
+      await answer.fill("long answer ".repeat(80));
+      await answer.press("Enter");
+      await p.getByText(`question ${n}?`).waitFor();
+    }
+    const long = Array.from({ length: 40 }, (_, i) => "line " + i).join("\n");
+    await goal.fill(long);
+    for (const i of [0, 1, 2])
+      await p.locator(".contract textarea").nth(i).fill(long);
+    await p.getByLabel("마무리 정책").scrollIntoViewIfNeeded();
+    for (const [width, height] of [
+      [840, 670],
+      [1079, 840],
+      [1080, 670],
+      [1100, 670],
+      [1100, 840],
+      [1600, 1000],
+      [2400, 1200],
+    ]) {
+      const label = `${width}x${height}`;
+      await p.setViewportSize({ width, height });
+      await p.screenshot({ path: join(dir, `setup-${label}.png`) });
+      await visible(label, [goal, begin, answer]);
+      await noSideScroll(label);
+      const talk = await box(p.locator(".refine")),
+        top = await box(p.locator(".composer")),
+        terms = await box(p.locator(".contract"));
+      const right = Math.max(talk.x + talk.width, top.x + top.width);
+      assert.ok(talk.x <= 32 && width - right <= 32, label + " margins");
+      if (width >= 1080) {
+        assert.ok(talk.x + talk.width <= top.x, label + " side by side");
+        assert.ok(talk.x + talk.width <= terms.x, label + " side by side");
+        assert.ok(Math.abs(talk.y - top.y) < 2, label + " aligned");
+      } else {
+        assert.ok(top.y + top.height <= terms.y, label + " stacked");
+        assert.ok(terms.y + terms.height <= talk.y, label + " stacked");
+      }
+      // Columns of terms: two at most.
+      const lefts = await p
+        .locator(".contract > :is(label, .finish)")
+        .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().left));
+      assert.ok(new Set(lefts).size <= 2, label + " " + lefts);
+      for (const li of await p.locator(".refine > ol > li").all())
+        assert.ok((await box(li)).width <= 800, label + " message width");
+      const text = await reply
+        .locator(".markdown > p")
+        .first()
+        .evaluate((e) => {
+          const c = getComputedStyle(e);
+          return [parseFloat(c.fontSize), parseFloat(c.lineHeight)];
+        });
+      assert.ok(text[0] >= 15 && text[1] >= text[0] * 1.6, String(text));
+      if (label === "1600x1000") {
+        assert.ok((await box(goal)).height >= 200, "goal height");
+        assert.ok((await box(criteria)).height >= 120, "criteria height");
+      }
+    }
+    // Clearing the conversation returns to one column.
+    await p.getByRole("button", { name: "대화 지우기" }).click();
+    await p.locator(".refine").waitFor({ state: "detached" });
+    const a = await box(p.locator(".composer")),
+      b = await box(p.locator(".contract"));
+    assert.ok(a.x === b.x && b.y >= a.y + a.height, "one column");
+  } finally {
+    await app.close();
+  }
+  console.log("PASS goal setup layout");
 }
