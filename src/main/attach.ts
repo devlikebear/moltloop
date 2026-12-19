@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { ATTACH_MARKER } from "../shared";
 const MAX = 20;
 const IMAGE = {
   "image/png": "png",
@@ -28,7 +29,7 @@ export function compose(text: string, paths: string[]) {
   if (!paths.length) return body;
   return (
     (body || "Review the attached files.") +
-    " (Attached files, read each with your tools: " +
+    ATTACH_MARKER +
     JSON.stringify(paths) +
     ")"
   );

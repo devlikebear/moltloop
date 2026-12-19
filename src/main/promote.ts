@@ -1,18 +1,6 @@
-import {
-  lstatSync,
-  readFileSync,
-  writeFileSync,
-  renameSync,
-  existsSync,
-  unlinkSync,
-} from "node:fs";
-import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-function atomic(path: string, text: string) {
-  const tmp = path + "." + randomUUID();
-  writeFileSync(tmp, text, { flag: "wx", mode: 0o600 });
-  renameSync(tmp, path);
-}
+import { writeAtomic as atomic } from "./fs";
 export class Promotion {
   backup: string;
   constructor(

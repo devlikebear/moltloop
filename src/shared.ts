@@ -52,9 +52,14 @@ const SHELLS = new Set(["Bash", "PowerShell", "Monitor"]);
 export function refuse(rule: string) {
   const m = rule.match(/^([A-Za-z][\w-]*)(?:\((.+)\))?$/);
   if (!m || rule.length > 300 || /[\x00-\x1f\x7f]/.test(rule))
-    return "허용 명령 형식은 Bash(npm i -D 패키지)처럼 적으세요: " + rule.slice(0, 60);
+    return (
+      "허용 명령 형식은 Bash(npm i -D 패키지)처럼 적으세요: " +
+      rule.slice(0, 60)
+    );
   if (SHELLS.has(m[1]) && !/[^\s*:]/.test(m[2] ?? ""))
-    return "모든 명령을 여는 허용은 쓸 수 없습니다. 범위를 좁혀 주세요: " + rule;
+    return (
+      "모든 명령을 여는 허용은 쓸 수 없습니다. 범위를 좁혀 주세요: " + rule
+    );
   return "";
 }
 export function contract(raw: unknown): Contract {
@@ -68,7 +73,8 @@ export function contract(raw: unknown): Contract {
   const criteria = lines(value.criteria).map((x) => x.slice(0, 500));
   const checks = lines(value.checks);
   const allow = [...new Set(lines(value.allow))];
-  if (criteria.length > 20) throw Error("완료 조건은 20개까지 적을 수 있습니다");
+  if (criteria.length > 20)
+    throw Error("완료 조건은 20개까지 적을 수 있습니다");
   if (checks.length > 10) throw Error("검증 명령은 10개까지 적을 수 있습니다");
   if (allow.length > 20) throw Error("허용 명령은 20개까지 적을 수 있습니다");
   for (const c of checks)
@@ -98,4 +104,168 @@ export type Draft = {
   // Wrap-up policy, and the policy the person consented to run unattended.
   finish?: string;
   consent?: string;
+};
+// Policies that push, open, merge or release on the remote: they change
+// something outside this computer and need the person's explicit consent.
+export const isRemoteFinish = (finish: Finish | string | undefined) =>
+  finish === "pr" || finish === "merge" || finish === "release";
+// Wrap-up policies as offered to the person: the choice label and what it does.
+export type FinishPolicy = { label: string; description: string };
+export const FINISH_POLICIES: Record<Finish, FinishPolicy> = {
+  off: {
+    label: "끄기",
+    description: "DONE과 검증 명령으로 끝납니다 · git은 건드리지 않습니다",
+  },
+  local: {
+    label: "로컬 병합",
+    description:
+      "전용 브랜치·워크트리에서 작업 → 커밋 → 현재 브랜치에 합치고 워크트리와 브랜치 삭제",
+  },
+  pr: {
+    label: "PR 열기",
+    description:
+      "전용 브랜치·워크트리에서 작업 → 커밋 → 푸시 → PR 생성 → 워크트리 삭제",
+  },
+  merge: {
+    label: "PR 병합",
+    description:
+      "전용 브랜치·워크트리에서 작업 → 커밋 → 푸시 → PR → 머지 → 워크트리와 로컬·원격 브랜치 삭제",
+  },
+  release: {
+    label: "PR 병합 + 릴리즈",
+    description: "PR 병합까지 마친 뒤 GitHub 릴리즈를 만듭니다",
+  },
+};
+// The display entry of a policy value, or undefined for an unknown value.
+export const finishPolicy = (
+  finish: string | undefined,
+): FinishPolicy | undefined =>
+  FINISH.includes(finish as Finish)
+    ? FINISH_POLICIES[finish as Finish]
+    : undefined;
+// Attached files ride along in the goal text after this marker, so a goal
+// stays one line both as stored text and as a typed terminal prompt.
+export const ATTACH_MARKER = " (Attached files, read each with your tools: ";
+// The goal as the person wrote it, without the attached-file suffix.
+export const stripAttached = (goal: string) => goal.split(ATTACH_MARKER)[0];
+
+// Data exchanged between main, preload and renderer.
+export type LaneSummary = {
+  id: number;
+  root: string;
+  status: string;
+  active: boolean;
+  attention: boolean;
+  current: boolean;
+};
+// A registered project folder. goals: most recent first.
+export type ProjectSummary = {
+  id: string;
+  name: string;
+  root: string;
+  goals: string[];
+  used: string;
+};
+// A suggestion never changes anything: project is an existing entry, or
+// undefined when a new project named name is proposed.
+export type ProjectSuggestion = {
+  project?: ProjectSummary;
+  name: string;
+  reason: string;
+};
+// The person's decision, applied only after they confirmed it: a folder they
+// picked, an existing project, or a new project to create.
+export type ProjectChoice =
+  | { kind: "folder"; path: string }
+  | { kind: "project"; id: string }
+  | { kind: "new"; name: string };
+export type ProjectList = { list: ProjectSummary[]; base: string };
+export type RefineTerms = {
+  criteria: string[];
+  checks: string[];
+  allow: string[];
+  finish?: string;
+};
+export type RefineResult = {
+  reply: string;
+  goal: string;
+  criteria: string[];
+  checks: string[];
+  allow: string[];
+  finish: Finish;
+  ready: boolean;
+};
+export type ActName =
+  | "init"
+  | "ready"
+  | "watch"
+  | "check"
+  | "activate"
+  | "reject"
+  | "rollback"
+  | "confirm"
+  | "cancel"
+  | "lane"
+  | "lane-close"
+  | "lane-new"
+  | "folder"
+  | "start"
+  | "resume"
+  | "note"
+  | "copy"
+  | "clear"
+  | "stop"
+  | "toggle"
+  | "suggest"
+  | "now"
+  | "send"
+  | "score"
+  | "fix"
+  | "apply"
+  | "discard"
+  | "undo";
+// The window's own part of the state: Claude installation, the last error,
+// and the retry policy experiment.
+export type WindowDetails = {
+  installed: boolean;
+  error: string;
+  busy: boolean;
+  score: string;
+  diff: string;
+  undo: boolean;
+};
+export type AppState = WindowDetails & {
+  root: string;
+  recent: string[];
+  chosen: boolean;
+  user: string;
+  lanes: LaneSummary[];
+  replay?: string;
+  scope: string;
+  epoch: number;
+  draft?: Draft;
+  home: boolean;
+  status: string;
+  reason: string;
+  active: boolean;
+  auto: boolean;
+  suggest: boolean;
+  count: number;
+  goal: string;
+  // How the current goal ended, or "" while work remains.
+  finished: string;
+  contract: Contract;
+  history: string;
+  build: string;
+  updatable: boolean;
+  phase: string;
+  label: string;
+  failure: string;
+  target: string;
+  changed: string[];
+  autoCheck: boolean;
+  rollback: boolean;
+  preview: boolean;
+  verified: boolean;
+  safe: boolean;
 };

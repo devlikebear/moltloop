@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { files, compose, saveImage } from "../src/main/attach";
 import { keys } from "../src/main/goal";
+import { ATTACH_MARKER, stripAttached } from "../src/shared";
 const dir = mkdtempSync(join(tmpdir(), "molt-attach-"));
 const a = join(dir, "a b.png"),
   b = join(dir, "spec.pdf");
@@ -32,4 +33,11 @@ test("stores pasted images by content", () => {
   expect(readFileSync(p)).toEqual(Buffer.from(bytes));
   expect(saveImage(join(dir, "store"), bytes, "image/png")).toBe(p);
   expect(() => saveImage(dir, bytes, "text/html")).toThrow();
+});
+test("the goal without its attachments uses the same marker as compose", () => {
+  const goal = compose("fix the login", [a, b]);
+  expect(goal).toContain(ATTACH_MARKER);
+  expect(stripAttached(goal)).toBe("fix the login");
+  expect(stripAttached(compose("plain", []))).toBe("plain");
+  expect(stripAttached(compose("", [a]))).toBe("Review the attached files.");
 });

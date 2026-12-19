@@ -1,15 +1,19 @@
 import { BrowserWindow, dialog, clipboard } from "electron";
 import { join, resolve } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
-import { createPatch } from "diff";
-import { binary, propose } from "./claude";
+import { binary } from "./claude";
 import { Promotion } from "./promote";
-import { evaluate } from "./replay";
+import { PolicyLab } from "./demo";
 import { compose, files, saveImage } from "./attach";
 import { refine, turns } from "./refine";
 import { external, prepare } from "./finish";
 import { Projects, apply, choice, claudeAsk, suggest } from "./projects";
-import { assertScope, contract } from "../shared";
+import {
+  assertScope,
+  contract,
+  type ActName,
+  type WindowDetails,
+} from "../shared";
 import type { Host } from "./index";
 export const sourceHashes = __SOURCE_HASHES__;
 export const build = __BUILD_ID__;
@@ -37,60 +41,16 @@ export function open(host: Host, store: string) {
   // app runs the policy it was built with.
   const rules = () =>
     existsSync(policy.path) ? policy.read() : __POLICY_SOURCE__;
-  let candidate: { before: string; after: string } | undefined;
-  let controller: AbortController | undefined,
-    busy = false,
-    score = "",
-    error = "";
-  async function demo(action: string) {
-    if (busy || host.running()) throw Error("진행 중인 작업을 먼저 종료하세요");
-    busy = true;
-    refresh();
-    try {
-      if (action === "undo") {
-        policy.undo();
-        score = "복원 완료";
-        return;
-      }
-      if (action === "apply" && candidate) {
-        policy.apply(candidate.before, candidate.after);
-        try {
-          if (!(await evaluate(policy.read())).valid)
-            throw Error("재검증 실패");
-        } catch (e) {
-          policy.undo();
-          throw e;
-        }
-        candidate = undefined;
-        score = "적용 완료 · 4/4";
-        host.session.memory.record("verification", score);
-        return;
-      }
-      if (action === "discard") {
-        candidate = undefined;
-        score = "폐기 완료";
-        return;
-      }
-      const before = policy.read();
-      const baseline = await evaluate(before);
-      score = baseline.score + "/4";
-      if (baseline.valid || action === "score") return;
-      controller = new AbortController();
-      score += " · Claude 수정 중";
-      refresh();
-      const after = await propose(before, controller.signal);
-      const report = await evaluate(after);
-      if (controller.signal.aborted || !report.valid)
-        throw Error("수정안이 모든 검증을 통과하지 못했습니다");
-      candidate = { before, after };
-      score = baseline.score + "/4 → 4/4 · 회귀 없음";
-      host.session.memory.record("verification", score);
-    } finally {
-      controller = undefined;
-      busy = false;
-    }
-  }
+  let error = "";
+  // A goal start is underway; it keeps the policy experiment out.
+  let starting = false;
+  const lab: PolicyLab = new PolicyLab(policy, {
+    running: () => host.running() || starting,
+    record: (text) => host.session.memory.record("verification", text),
+    refresh,
+  });
 
+  const isBusy = () => starting || lab.busy;
   ipc.handle(
     "pick",
     () =>
@@ -157,7 +117,8 @@ export function open(host: Host, store: string) {
       if (action === "list")
         return { list: projects.list(), base: projects.base };
       if (host.locked()) throw Error("버전 검증을 먼저 마무리하세요");
-      if (host.session.pty || busy) throw Error("실행 중인 목표가 있습니다");
+      if (host.session.pty || isBusy())
+        throw Error("실행 중인 목표가 있습니다");
       if (action === "suggest") {
         // Every recent folder is a candidate, registered or not.
         for (const path of host.recent()) remember(path);
@@ -200,7 +161,7 @@ export function open(host: Host, store: string) {
     "act",
     async (
       _,
-      name: string,
+      name: ActName,
       raw = "",
       paths?: string[],
       key?: string,
@@ -237,7 +198,7 @@ export function open(host: Host, store: string) {
             "cancel",
           ].includes(name)
         ) {
-          if (busy || candidate) throw Error("정책 실험을 먼저 마무리하세요");
+          if (lab.pending) throw Error("정책 실험을 먼저 마무리하세요");
           await host.update(name);
           return true;
         }
@@ -258,14 +219,14 @@ export function open(host: Host, store: string) {
         const text = compose(raw, files(paths));
         switch (name) {
           case "lane":
-            if (busy || session.sending) throw Error("입력 처리 중입니다");
+            if (isBusy() || session.sending) throw Error("입력 처리 중입니다");
             host.pick(Number(raw));
             break;
           case "lane-close":
             host.close(Number(raw));
             break;
           case "lane-new":
-            if (!busy) {
+            if (!isBusy()) {
               const path = dialog.showOpenDialogSync(win, {
                 properties: ["openDirectory"],
               })?.[0];
@@ -279,7 +240,7 @@ export function open(host: Host, store: string) {
             }
             break;
           case "folder":
-            if (!session.pty && !busy) {
+            if (!session.pty && !isBusy()) {
               // A recent project opens directly; otherwise ask for a folder.
               if (raw && !host.recent().includes(raw))
                 throw Error("최근 프로젝트 목록에 없는 폴더입니다");
@@ -300,10 +261,10 @@ export function open(host: Host, store: string) {
             break;
           case "start":
           case "resume":
-            if (session.pty || busy) throw Error("실행 중입니다");
+            if (session.pty || isBusy()) throw Error("실행 중입니다");
             if (!host.chosen()) throw Error("프로젝트 폴더를 먼저 선택하세요");
             {
-              busy = true;
+              starting = true;
               refresh();
               try {
                 // No goal starts without agreed completion conditions.
@@ -352,7 +313,7 @@ export function open(host: Host, store: string) {
                 if (session.memory.goal)
                   await session.open(where?.path ?? root, name === "resume");
               } finally {
-                busy = false;
+                starting = false;
               }
             }
             break;
@@ -366,7 +327,7 @@ export function open(host: Host, store: string) {
             session.auto = false;
             session.halt();
             session.pty?.kill();
-            controller?.abort();
+            lab.abort();
             break;
           case "toggle":
             if (!session.auto) {
@@ -391,14 +352,13 @@ export function open(host: Host, store: string) {
           case "apply":
           case "discard":
           case "undo":
-            if (root === realpathSync(process.cwd())) await demo(name);
+            if (root === realpathSync(process.cwd())) await lab.run(name);
             break;
         }
 
         return true;
       } catch (e) {
         error = String(e);
-        if (!controller && score.includes("수정 중")) score = "수정 중단";
         return false;
       } finally {
         refresh();
@@ -406,7 +366,7 @@ export function open(host: Host, store: string) {
     },
   );
   win.once("closed", () => {
-    controller?.abort();
+    lab.abort();
     refining?.abort();
     matching?.abort();
   });
@@ -415,14 +375,12 @@ export function open(host: Host, store: string) {
     build,
     load: () =>
       win.loadFile(join(import.meta.dirname, "../renderer/index.html")),
-    details: () => ({
+    details: (): WindowDetails => ({
       installed: !!binary,
       error,
-      busy,
-      score,
-      diff: candidate
-        ? createPatch("retry.ts", candidate.before, candidate.after)
-        : "",
+      busy: isBusy(),
+      score: lab.score,
+      diff: lab.diff(),
       undo: policy.available,
     }),
   };
