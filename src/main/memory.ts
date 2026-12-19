@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { contract, type Contract } from "../shared";
+import { parseJSONL } from "./fs";
 import { terms as wrapUp, type Workspace } from "./finish";
 type Kind =
   | "goal"
@@ -10,10 +11,22 @@ type Kind =
   | "instruction"
   | "verification"
   | "state"
+  // The current task reached its end: text is how it ended.
+  | "finished"
   | "tool"
   | "contract"
   | "workspace";
 type Entry = { time: string; task: number; kind: Kind; text: string };
+// Histories written before "finished" rows existed tell a completion only by
+// the text of their last state row. Kept so those goals still read as done.
+function legacyFinished(rows: Entry[]) {
+  const last = rows.findLast(
+    (r) => r.kind === "state" || r.kind === "instruction",
+  );
+  if (last?.kind !== "state" || !/^(완료|검증 결과 검토)/.test(last.text))
+    return "";
+  return last.text.replace(/ · (추천|자동 진행 한도).*$/, "");
+}
 export class Memory {
   private path: string;
   private rows: Entry[] = [];
@@ -27,11 +40,18 @@ export class Memory {
         .update(slot ? root + "\0" + slot : root)
         .digest("hex") + ".jsonl",
     );
+    // A corrupt line (a crash mid-append, a manual edit) is skipped rather
+    // than losing the whole project history.
     if (existsSync(this.path))
-      this.rows = readFileSync(this.path, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
+      this.rows = parseJSONL<Entry>(readFileSync(this.path, "utf8")).filter(
+        (r) =>
+          !!r &&
+          typeof r === "object" &&
+          typeof r.task === "number" &&
+          typeof r.kind === "string" &&
+          typeof r.text === "string" &&
+          typeof r.time === "string",
+      );
     this.task = this.rows.at(-1)?.task ?? 0;
   }
   start(goal: string, agreed?: Contract, workspace?: Workspace) {
@@ -108,17 +128,22 @@ export class Memory {
   get goal() {
     return this.rows.findLast((r) => r.kind === "goal")?.text ?? "";
   }
-  // How the current task ended, when its last turn ended in a completion:
-  // "완료 · 검증 명령 통과", for instance. Empty while work remains, or when a
-  // later instruction reopened it.
+  // The current task reached its end; summary says how ("완료 · 검증 명령
+  // 통과", for instance).
+  finish(summary: string) {
+    this.record("finished", summary);
+  }
+  // How the current task ended. Empty while work remains, or when a later
+  // instruction reopened it.
   get finished() {
-    const last = this.rows.findLast(
-      (r) =>
-        r.task === this.task && (r.kind === "state" || r.kind === "instruction"),
-    );
-    if (last?.kind !== "state" || !/^(완료|검증 결과 검토)/.test(last.text))
-      return "";
-    return last.text.replace(/ · (추천|자동 진행 한도).*$/, "");
+    const rows = this.rows.filter((r) => r.task === this.task);
+    if (rows.some((r) => r.kind === "finished")) {
+      const last = rows.findLast(
+        (r) => r.kind === "finished" || r.kind === "instruction",
+      );
+      return last?.kind === "finished" ? last.text : "";
+    }
+    return legacyFinished(rows);
   }
   history() {
     return this.rows
@@ -138,6 +163,7 @@ export class Memory {
       (r) =>
         r.kind !== "tool" &&
         r.kind !== "state" &&
+        r.kind !== "finished" &&
         r.kind !== "contract" &&
         r.kind !== "workspace",
     );

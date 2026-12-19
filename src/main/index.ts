@@ -10,7 +10,13 @@ import { Lanes } from "./lanes";
 import { recent, remember, usable } from "./recent";
 import { snapshot, checkpoint, readJSON, validate } from "./update";
 import { fingerprint } from "./build-id";
-import { scopeKey, written, type Draft } from "../shared";
+import {
+  scopeKey,
+  written,
+  type AppState,
+  type Draft,
+  type LaneSummary,
+} from "../shared";
 import type * as Desktop from "./desktop";
 type View = ReturnType<typeof Desktop.open>;
 export type Host = ReturnType<typeof supervisor>;
@@ -207,7 +213,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   function refresh(replaying = false) {
     if (!active) return;
     const { session, root, buffer } = current();
-    const list = lanes.list.map((l) => ({
+    const list = lanes.list.map((l): LaneSummary => ({
       id: l.id,
       root: l.root,
       slot: l.slot,
@@ -219,7 +225,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     for (const view of [active, preview]) {
       if (!view || view.win.isDestroyed()) continue;
       const reviewing = view === preview;
-      view.win.webContents.send("state", {
+      const state: AppState = {
         root,
         recent: folders,
         chosen: folders.includes(root),
@@ -255,7 +261,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         preview: reviewing,
         verified,
         safe: lanes.safe(),
-      });
+      };
+      view.win.webContents.send("state", state);
     }
   }
   function replay() {

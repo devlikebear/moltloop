@@ -7,6 +7,7 @@ export const inputs = [
   "fixtures",
   "scripts",
   "electron.vite.config.ts",
+  "vitest.config.ts",
   "package.json",
   "package-lock.json",
   "tsconfig.json",

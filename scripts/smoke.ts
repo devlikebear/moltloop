@@ -62,7 +62,8 @@ if(process.cwd().includes('/.moltloop/worktrees/')){
 }
 require('node:fs').writeFileSync('settings.txt',process.argv[3])
 const context=run('SessionStart',{}).hookSpecificOutput.additionalContext
-if(process.argv.at(-1).startsWith('Resume')&&!context.includes('verified smoke goal'))throw Error('missing progress')
+if(process.argv.at(-1).startsWith('Resume')&&!context.includes(process.cwd().endsWith('finder project')?'smoke goal finder':'verified smoke goal'))throw Error('missing progress')
+require('node:fs').writeFileSync('prompt.txt',process.argv.at(-1))
 if(!context.includes('smoke goal'))throw Error('missing context')
 require('node:fs').writeFileSync('context.txt',context)
 run('UserPromptSubmit',{prompt:'smoke goal'})
@@ -374,6 +375,17 @@ try {
     await p.keyboard.press("Escape");
     await p.locator(".drawer").waitFor({ state: "detached" });
     await p.reload();
+    // A resume that fails before Claude starts keeps its reason on screen,
+    // though the window remounts, and works again once the cause is gone.
+    const rules = join(dir, "src/policy/retry.ts"),
+      valid = readFileSync(rules, "utf8");
+    writeFileSync(rules, "export const broken: Missing = 1;");
+    await click("이어서 실행");
+    await p.locator("aside", { hasText: "Error" }).waitFor();
+    await p.reload();
+    await p.locator("aside", { hasText: "Error" }).waitFor();
+    assert.equal(await p.locator(".lane[data-active]").count(), 0);
+    writeFileSync(rules, valid);
     await click("이어서 실행");
     await view.getByText(/후속 지시/).waitFor();
     await click("종료");
@@ -500,6 +512,39 @@ if (!live) {
           /finder follow-up/,
         );
         await p.locator(".project", { hasText: "finder project" }).waitFor();
+        // Relaunched, switched to another project and back: the goal saved
+        // by the previous launch resumes in its own folder.
+        const recent = p.getByLabel("최근 프로젝트");
+        await recent.getByRole("button", { name: "smoke-new" }).click();
+        await p.locator(".project .name", { hasText: "smoke-new" }).waitFor();
+        assert.equal(
+          await p.getByRole("button", { name: /이어서 실행/ }).count(),
+          0,
+        );
+        await recent.getByRole("button", { name: "finder project" }).click();
+        await p
+          .locator("main > section article", { hasText: "smoke goal finder" })
+          .waitFor();
+        writeFileSync(join(project, "context.txt"), "");
+        await p.getByRole("button", { name: /이어서 실행/ }).click();
+        await p
+          .locator("main > :not(.lanes)")
+          .getByText(/후속 지시/)
+          .waitFor();
+        assert.match(
+          readFileSync(join(project, "prompt.txt"), "utf8"),
+          /^Resume the current goal/,
+        );
+        assert.match(
+          readFileSync(join(project, "context.txt"), "utf8"),
+          /Current goal:\nsmoke goal finder/,
+        );
+        await p.screenshot({ path: join(dir, "resume.png") });
+        await p.getByRole("button", { name: "종료" }).click();
+        await p
+          .getByText(/이전 작업/)
+          .first()
+          .waitFor();
       }
       await p.locator(".composer textarea").waitFor();
       if (first) {
@@ -548,6 +593,7 @@ if (!live) {
     args: [resolve("."), "--user-data-dir=" + join(dir, "git-data")],
     env: {
       ...process.env,
+      MOLTLOOP_HOME: dir,
       PATH: dir + ":" + process.env.PATH,
       MOLT_SMOKE_OUT: out,
     },

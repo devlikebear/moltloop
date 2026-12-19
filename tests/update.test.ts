@@ -8,7 +8,16 @@ import {
   written,
 } from "../src/shared";
 import { fingerprint } from "../src/main/build-id";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  mkdtempSync,
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
+import { checkpoint, readJSON } from "../src/main/update";
+import { readJSONSafe, writeAtomic, writeJSON } from "../src/main/fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 test("blocked and review remain visible even with auto off", () => {
@@ -48,6 +57,25 @@ test("uncommitted changes produce a new build id", () => {
   const old = fingerprint(d);
   writeFileSync(file, "second");
   expect(fingerprint(d)).not.toBe(old);
+});
+test("JSON files are written atomically and read defensively", () => {
+  const dir = mkdtempSync(join(tmpdir(), "molt-fs-"));
+  const file = join(dir, "state.json");
+  expect(readJSON(file, { n: 0 })).toEqual({ n: 0 });
+  checkpoint(file, { n: 1 });
+  expect(readJSON(file, { n: 0 })).toEqual({ n: 1 });
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(readdirSync(dir)).toEqual(["state.json"]);
+  writeFileSync(file, '{"n": 2');
+  expect(readJSON(file, { n: 0 })).toEqual({ n: 0 });
+  expect(readJSONSafe(file, [])).toEqual([]);
+  const nested = join(dir, "a", "b", "list.json");
+  writeJSON(nested, [1], true, { mkdir: true });
+  expect(readFileSync(nested, "utf8")).toBe("[\n  1\n]\n");
+  writeAtomic(nested, "x");
+  expect(readFileSync(nested, "utf8")).toBe("x");
+  expect(readdirSync(join(dir, "a", "b"))).toEqual(["list.json"]);
+  expect(() => writeAtomic(join(dir, "missing", "f"), "x")).toThrow();
 });
 test("lanes sharing a folder get their own scope, the first keeps its key", () => {
   expect(scopeKey("/a", 1, 0)).toBe(scopeKey("/a", 1));

@@ -18,6 +18,8 @@ import {
   type Workspace,
 } from "./finish";
 import type { Finish } from "../shared";
+// Status suffix while Claude Code's suggested next prompt is being offered.
+const AWAITING = " · 추천 프롬프트 대기";
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
@@ -60,6 +62,11 @@ export class Session {
     this.interrupted = old.interrupted ?? false;
     this.count = old.count;
     this.status = old.status;
+    this.settled =
+      old.settled ??
+      (old.status.endsWith(AWAITING) // a Session from before this field
+        ? old.status.slice(0, -AWAITING.length)
+        : old.status);
     this.waiting = old.waiting;
     this.running = old.running;
     this.sending = false;
@@ -155,9 +162,7 @@ export class Session {
         this.cancel();
         // Keep the outcome in view: the work is done, only the
         // unattended next step is missing.
-        this.status =
-          this.status.replace(/ · 추천 프롬프트 대기$/, "") +
-          " · 추천 없음 · 입력 대기";
+        this.status = this.settled + " · 추천 없음 · 입력 대기";
         this.refresh();
         return;
       }
@@ -222,6 +227,9 @@ export class Session {
   }
   count = 0;
   status = "준비";
+  // The completion status a review settled on, before the suffix for the
+  // unattended next step; the offer builds its outcome from it.
+  settled = "";
   waiting = false;
   running = false;
   sending = false;
@@ -372,7 +380,7 @@ export class Session {
     return response;
   }
   private settle(action: "paused" | "blocked" | "review", last: string) {
-    this.status = {
+    const settled = {
       paused: this.auto ? "자동 진행 한도 · 입력 대기" : "일시 정지",
       blocked: "사용자 확인 필요",
       // With agreed checks, Moltloop verified the DONE itself; without them
@@ -381,14 +389,19 @@ export class Session {
         ? "완료 · 검증 명령 통과"
         : "완료 보고 · 검증 결과 검토",
     }[action];
+    this.status = settled;
     this.reason =
       action === "blocked"
         ? (last.match(/^BLOCKED:[ \t]*(.+)$/m)?.[1] ?? "")
         : "";
     if (action !== "paused") this.onBoundary?.();
+    if (action === "review") {
+      this.settled = settled;
+      this.memory.finish(settled);
+    }
     if (action === "review" && this.suggest && this.auto) {
       if (this.count < LIMIT) {
-        this.status += " · 추천 프롬프트 대기";
+        this.status += AWAITING;
         this.offer();
       } else this.status += " · 자동 진행 한도";
     }
@@ -514,6 +527,7 @@ export class Session {
         "verification",
         "마무리 정리 · 워크트리와 브랜치 " + ws.branch + " 삭제",
       );
+      this.memory.finish(this.status);
       this.memory.record("state", this.status);
       this.running = false;
       this.onBoundary?.(true);
