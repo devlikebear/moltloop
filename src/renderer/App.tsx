@@ -37,9 +37,9 @@ function Workspace({ s }: { s: AppState }) {
     [pick, paste, pathOf].every((fn) => typeof fn === "function");
   const f = useForm(s, report, enabled);
   const act = (name: ActName, text?: string, files?: string[]) => {
-    // The goal being written moves along to the new folder: main must have
-    // the latest draft before it changes the folder.
-    if (name === "folder") f.draft.flush();
+    // Main takes drafts only for the lane it shows, and an action may change
+    // the lane, its folder or the window: save what was typed before it runs.
+    f.draft.flush();
     return invoke(name, text, files, s.scope).catch((e) => {
       report(String(e));
       return false;
