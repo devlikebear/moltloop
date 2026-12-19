@@ -74,7 +74,6 @@
         }
       ],
       "icon": "build/icon.icns",
-      "identity": "-",
       "hardenedRuntime": false,
       "notarize": false,
       "category": "public.app-category.developer-tools"
