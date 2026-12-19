@@ -68,11 +68,6 @@ button:disabled {
   color: white;
   padding: 12px 18px;
 }
-section {
-  width: min(760px, 88%);
-  margin: auto;
-  padding-bottom: 8vh;
-}
 h1 {
   font-size: 36px;
   letter-spacing: -1.8px;
@@ -263,6 +258,10 @@ aside {
   overflow-x: auto;
   font-size: 13px;
 }
+/* The goal setup below scrolls by itself instead of squeezing the lanes. */
+main > .lanes {
+  flex-shrink: 0;
+}
 .lane {
   display: flex;
   align-items: center;
@@ -293,7 +292,7 @@ aside {
   padding: 14px 18px;
   margin: 14px 0;
 }
-.refine ol {
+.refine > ol {
   list-style: none;
   margin: 0;
   padding: 0 4px 0 0;
@@ -302,30 +301,32 @@ aside {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
-.refine li {
-  white-space: pre-wrap;
-  line-height: 1.5;
-  padding: 10px 14px;
+.refine > ol > li {
+  font-size: 15px;
+  line-height: 1.65;
+  padding: 12px 16px;
   border-radius: 12px;
   background: #f0f5f1;
-  max-width: 92%;
+  max-width: min(800px, 94%);
+  overflow-wrap: anywhere;
 }
-.refine li[data-role="user"] {
+.refine > ol > li[data-role="user"] {
   align-self: flex-end;
+  white-space: pre-wrap;
   background: #106a50;
   color: white;
 }
-.refine li small {
+.refine > ol > li > small {
   display: block;
   font-size: 12px;
   opacity: 0.7;
   margin-bottom: 2px;
 }
-.refine li em {
+.refine > ol > li > em {
   display: block;
-  margin-top: 8px;
+  margin-top: 12px;
   font-style: normal;
   font-weight: 600;
   color: #106a50;
@@ -334,10 +335,10 @@ aside {
   margin-left: 10px;
   padding: 4px 10px;
 }
-.refine footer {
+.refine > footer {
   margin-top: 12px;
 }
-.refine footer input {
+.refine > footer input {
   flex: 1;
   padding: 10px 12px;
   border: 1px solid #d8e3db;
@@ -347,16 +348,13 @@ main > section {
   min-height: 0;
   overflow-y: auto;
 }
-.refine li[data-role="user"] small {
+.refine > ol > li[data-role="user"] > small {
   color: #cfe7dc;
   opacity: 1;
 }
-.composer[data-refining] textarea {
-  height: 132px;
-}
 .contract {
   display: grid;
-  grid-template-columns: 1.2fr 1fr 1fr 0.8fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   background: white;
   border: 1px solid #d8e3db;
@@ -527,61 +525,296 @@ summary:focus-visible {
   border-color: white;
   color: #106a50;
 }
-/* The flow fills the window: composer, terms and reply box stay put while
-   the conversation scrolls inside its own panel. */
+/* Goal setup uses the whole window width. */
 main > section {
   display: flex;
   flex-direction: column;
-  padding-bottom: 3vh;
+  width: 100%;
+  margin: auto 0;
+  padding: 0 24px 3vh;
 }
-main > section > * {
+main > section > *,
+.composer,
+.contract {
   flex-shrink: 0;
 }
 main > section h1 {
   margin: 10px 0 18px;
 }
 main > section:not([data-step="0"]):not([data-step="1"]) h1,
-main > section:not([data-step="0"]):not([data-step="1"]) > p {
-  display: none;
-}
-main > section:not([data-step="0"]):not([data-step="1"]) .composer,
-main > section:not([data-step="0"]):not([data-step="1"]) .contract,
-main > section:not([data-step="0"]):not([data-step="1"]) .refine {
-  margin: 8px 0;
-}
+main > section:not([data-step="0"]):not([data-step="1"]) > p,
 main > section:not([data-step="0"]):not([data-step="1"]) > small {
-  display: none;
-}
-main > section:not([data-step="0"]):not([data-step="1"]) .composer {
-  padding: 12px 16px;
-}
-main > section:not([data-step="0"]):not([data-step="1"]) .composer textarea {
-  height: 84px;
-}
-main > section:not([data-step="0"]):not([data-step="1"]) .contract {
-  padding: 10px 16px;
-}
-main > section:not([data-step="0"]):not([data-step="1"]) .contract textarea {
-  height: 60px;
-}
-/* Beside the refine conversation, the policy's description stays in the
-   select's tooltip. */
-main > section:has(> .refine) .contract .policy {
   display: none;
 }
 main > section:not([data-step="0"]):not([data-step="1"]) {
   padding-top: 4px;
   padding-bottom: 12px;
 }
-main > section > .refine {
-  flex: 1 1 auto;
-  min-height: 140px;
+/* With a conversation the flow fills the window: composer and reply box stay
+   put while the conversation and the terms scroll inside their own panels. */
+main > section:has(.refine) {
+  flex: 1;
+  margin: 0;
+}
+section:has(.refine) > article {
+  margin: 4px 0;
+  padding: 6px 16px;
+}
+section:has(.refine) > article b {
+  max-height: 22px;
+}
+section:has(.refine) > article button {
+  padding: 5px 12px;
+}
+.setup:has(.refine) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 0;
+  min-height: 400px;
+  padding: 6px 0;
+}
+.setup:has(.refine) > .goal {
+  display: contents;
+}
+.setup:has(.refine) .composer,
+.setup:has(.refine) .contract,
+.setup > .refine {
+  margin: 0;
+}
+.setup:has(.refine) .composer {
+  padding: 12px 16px;
+}
+.setup:has(.refine) .composer textarea {
+  height: clamp(76px, 14vh, 180px);
+}
+.setup:has(.refine) .chips {
+  max-height: 66px;
+  overflow-y: auto;
+}
+.setup:has(.refine) .contract {
+  flex: 0 1 auto;
+  min-height: 90px;
+  overflow-y: auto;
+  padding: 10px 16px;
+}
+.setup > .refine {
+  flex: 1 1 260px;
+  min-height: 150px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
-.refine footer {
+/* Beside the refine conversation, the policy's description stays in the
+   select's tooltip. */
+.setup:has(.refine) .contract .policy {
+  display: none;
+}
+/* Wide enough: the conversation on the left, goal and terms on the right. */
+@media (min-width: 1080px) {
+  .setup:has(.refine) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .setup > .refine {
+    grid-area: 1 / 1;
+  }
+  .setup:has(.refine) > .goal {
+    grid-area: 1 / 2;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+  .setup:has(.refine) .composer textarea {
+    height: clamp(130px, 22vh, 480px);
+  }
+  .setup:has(.refine) .contract {
+    flex: 1 1 0;
+    grid-template-rows: minmax(min-content, 2fr) minmax(min-content, 1fr) auto;
+  }
+  .setup:has(.refine) .contract > label:first-child,
+  .setup:has(.refine) .contract > .finish {
+    grid-column: 1 / -1;
+  }
+  .setup:has(.refine) .contract > label > textarea {
+    flex: 1 0 96px;
+  }
+  .setup:has(.refine) .contract > label:first-child > textarea {
+    flex-basis: 130px;
+  }
+}
+/* A short window gives its room to the goal and the conversation. */
+@media (max-height: 760px) {
+  main:has(> section) > header {
+    padding-block: 8px;
+  }
+  main:has(> section) > .steps {
+    padding-block: 4px;
+  }
+  main > section > small {
+    display: none;
+  }
+  main > section h1 {
+    font-size: 24px;
+    letter-spacing: -0.8px;
+    margin: 4px 0 8px;
+  }
+  main > section > :is(article, .project) {
+    margin: 4px 0;
+    padding: 8px 16px;
+  }
+  main > section > article b {
+    max-height: 44px;
+  }
+  main > section .composer {
+    margin: 6px 0;
+    padding: 12px 16px;
+  }
+  .setup:has(.refine) {
+    gap: 8px;
+    padding: 0;
+  }
+  .setup:has(.refine) .composer {
+    padding: 8px 16px;
+  }
+  .setup:has(.refine) .chips {
+    flex-wrap: nowrap;
+    margin-bottom: 4px;
+    overflow: auto hidden;
+  }
+  .setup:has(.refine) .chips li {
+    flex-shrink: 0;
+  }
+  .setup > .refine {
+    min-height: 130px;
+    padding: 10px 16px;
+  }
+}
+@media (max-height: 760px) and (min-width: 1080px) {
+  .setup:has(.refine) .composer textarea {
+    height: 130px;
+  }
+}
+@media (max-height: 760px) and (max-width: 1079px) {
+  .setup:has(.refine) .composer textarea {
+    height: 76px;
+  }
+}
+.refine > footer {
   flex-shrink: 0;
   gap: 8px;
+}
+/* Claude's replies: undo the app-wide element rules inside rendered text. */
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+.markdown :is(p, ul, ol, pre, blockquote, .table) {
+  margin: 0 0 12px;
+}
+.markdown p {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  display: block;
+  margin: 18px 0 8px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: normal;
+}
+.markdown h1 {
+  font-size: 20px;
+}
+.markdown h2 {
+  font-size: 18px;
+}
+.markdown strong {
+  white-space: inherit;
+  overflow: visible;
+  max-height: none;
+  font-weight: 700;
+}
+.markdown :is(ul, ol) {
+  padding-left: 24px;
+}
+/* The conversation is itself a list, so nested markers start over. */
+.markdown > ul {
+  list-style-type: disc;
+}
+.markdown li {
+  margin: 4px 0;
+}
+.markdown li > :is(ul, ol) {
+  margin: 4px 0;
+}
+.markdown .contains-task-list {
+  list-style: none;
+  padding-left: 4px;
+}
+.markdown input {
+  margin: 0 6px 0 0;
+}
+.markdown code {
+  font:
+    0.9em Menlo,
+    monospace;
+  background: #dfe9e2;
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+.markdown pre {
+  background: #e4ece6;
+  border-radius: 9px;
+  padding: 12px 14px;
+  max-height: none;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.markdown pre code {
+  font: inherit;
+  background: none;
+  padding: 0;
+}
+.markdown blockquote {
+  border-left: 3px solid #a9c6b6;
+  padding-left: 12px;
+  color: #42594f;
+}
+.markdown .table {
+  overflow-x: auto;
+}
+.markdown table {
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.markdown :is(th, td) {
+  border: 1px solid #cbdacf;
+  padding: 6px 10px;
+  text-align: left;
+  overflow-wrap: normal;
+}
+.markdown th {
+  background: #e4ece6;
+}
+.markdown hr {
+  border: none;
+  border-top: 1px solid #cbdacf;
+  margin: 16px 0;
+}
+.markdown .address {
+  color: #60776c;
+}
+.markdown .sr-only {
+  display: none;
 }
 article[data-finished] {
   flex-wrap: wrap;
