@@ -84,7 +84,9 @@ test("without a suggestion the offer gives up and waits", () => {
   s.hook({ event: "Stop", last: "DONE: ok" });
   vi.advanceTimersByTime(Session.offerDelay * (Session.offerTries + 3));
   expect(writes.filter((w) => w === "\r").length).toBe(Session.offerTries);
-  expect(s.status).toMatch(/^완료 보고 · 검증 결과 검토.* · 추천 없음 · 입력 대기$/);
+  expect(s.status).toMatch(
+    /^완료 보고 · 검증 결과 검토.* · 추천 없음 · 입력 대기$/,
+  );
   // A prompt the person types later is theirs, not an unattended step.
   user(s, "mine");
   expect(s.count).toBe(0);
@@ -154,9 +156,7 @@ test("a transient API failure is retried, an account failure is not", () => {
 test("claude's own background work is not forced to continue", () => {
   const { s, writes } = setup();
   user(s, "work");
-  expect(s.hook({ event: "Stop", last: "waiting", background: 1 })).toEqual(
-    {},
-  );
+  expect(s.hook({ event: "Stop", last: "waiting", background: 1 })).toEqual({});
   expect(s.status).toBe("백그라운드 작업 대기");
   vi.advanceTimersByTime(600000);
   expect(writes).toEqual([]);
@@ -202,4 +202,50 @@ test("a manager swap carries a pending suggestion to the new session", () => {
   expect(writes).toEqual(Session.acceptKeys);
   next.hook({ event: "UserPromptSubmit", prompt: "suggested" });
   expect(next.count).toBe(1);
+});
+
+test("a verified turn records its completion explicitly", () => {
+  const { s } = setup();
+  s.suggest = false;
+  s.hook({ event: "Stop", last: "DONE: ok" });
+  expect(s.memory.finished).toBe("완료 보고 · 검증 결과 검토");
+  expect(s.memory.history()).toMatch(
+    / finished · 완료 보고 · 검증 결과 검토$/m,
+  );
+  user(s, "one more");
+  expect(s.memory.finished).toBe("");
+});
+
+test("a swap carries the settled status into the offer's outcome", () => {
+  const { s } = setup();
+  s.hook({ event: "Stop", last: "DONE: ok" });
+  const next = new Session(
+    s.memory,
+    () => {},
+    () => {},
+  );
+  next.adopt(s);
+  next.connect();
+  // No suggestion appears: the outcome keeps the completion in view.
+  vi.advanceTimersByTime(Session.offerDelay * (Session.offerTries + 3));
+  expect(next.status).toBe(
+    "완료 보고 · 검증 결과 검토 · 추천 없음 · 입력 대기",
+  );
+});
+
+test("a swap from a session without the settled field still builds the outcome", () => {
+  const { s } = setup();
+  s.hook({ event: "Stop", last: "DONE: ok" });
+  (s as { settled?: string }).settled = undefined;
+  const next = new Session(
+    s.memory,
+    () => {},
+    () => {},
+  );
+  next.adopt(s);
+  next.connect();
+  vi.advanceTimersByTime(Session.offerDelay * (Session.offerTries + 3));
+  expect(next.status).toBe(
+    "완료 보고 · 검증 결과 검토 · 추천 없음 · 입력 대기",
+  );
 });

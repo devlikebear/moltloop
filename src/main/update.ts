@@ -1,19 +1,11 @@
-import {
-  cpSync,
-  mkdtempSync,
-  symlinkSync,
-  writeFileSync,
-  renameSync,
-  existsSync,
-  readFileSync,
-} from "node:fs";
+import { cpSync, mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fingerprint, inputs, manifest } from "./build-id";
+import { readJSONSafe, writeJSON } from "./fs";
 export function checkpoint(file: string, value: unknown) {
-  writeFileSync(file + ".tmp", JSON.stringify(value), { mode: 0o600 });
-  renameSync(file + ".tmp", file);
+  writeJSON(file, value);
 }
 export function snapshot(root: string) {
   const dir = mkdtempSync(join(tmpdir(), "molt-version-"));
@@ -25,9 +17,9 @@ export function snapshot(root: string) {
     throw Error("빌드 준비 중 코드가 바뀌었습니다");
   return { dir, id: before, hashes: manifest(dir) };
 }
+// A missing or corrupt file gives fallback instead of crashing startup.
 export function readJSON<T>(path: string, fallback: T): T {
-  if (!existsSync(path)) return fallback;
-  return JSON.parse(readFileSync(path, "utf8")) as T;
+  return readJSONSafe(path, fallback);
 }
 export async function validate(
   dir: string,

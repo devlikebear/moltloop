@@ -7,7 +7,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import type { Finish } from "../shared";
+import { isRemoteFinish, type Finish } from "../shared";
 // Goal wrap-up. A goal started with a finish policy works on its own branch in
 // a git worktree under <project>/.moltloop/worktrees, never in the project's
 // own checkout. After Claude writes DONE and the agreed checks pass, Moltloop
@@ -35,8 +35,7 @@ const LABEL: Record<Finish, string> = {
 export const label = (finish: Finish) => LABEL[finish];
 // Policies that push, open, merge or release on the remote: they change
 // something outside this computer and need the person's explicit consent.
-export const external = (finish: Finish | undefined) =>
-  finish === "pr" || finish === "merge" || finish === "release";
+export const external = (finish: Finish | undefined) => isRemoteFinish(finish);
 const merged = (finish: Finish) => finish === "merge" || finish === "release";
 export function exec(
   file: string,

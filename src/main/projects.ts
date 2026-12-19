@@ -1,5 +1,5 @@
-import { spawn, execFileSync } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { homedir } from "node:os";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -7,25 +7,20 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
-import { binary } from "./claude";
+import { claudeStructured, parseStructuredResult } from "./claude";
+import { writeJSON } from "./fs";
+import type {
+  ProjectChoice,
+  ProjectSuggestion,
+  ProjectSummary,
+} from "../shared";
 // Projects: one folder is one project, the same unit as a lane. The registry
 // lives in <home>/.moltloop/projects.json; new projects are created under
 // <home>/moltloop-projects. home is injectable so tests use a temp folder.
-export type Project = {
-  id: string;
-  name: string;
-  root: string;
-  // Most recent goals first.
-  goals: string[];
-  used: string;
-};
-// A suggestion never changes anything: project is an existing entry, or
-// undefined when a new project named name is proposed.
-export type Suggestion = { project?: Project; name: string; reason: string };
+export type Project = ProjectSummary;
+export type Suggestion = ProjectSuggestion;
 const MAX_GOALS = 5;
 export const defaultHome = () => process.env.MOLTLOOP_HOME || homedir();
 export class Projects {
@@ -62,10 +57,7 @@ export class Projects {
     }
   }
   private write(list: Project[]) {
-    mkdirSync(join(this.home, ".moltloop"), { recursive: true });
-    const tmp = this.file + "." + process.pid + ".tmp";
-    writeFileSync(tmp, JSON.stringify(list, null, 2) + "\n", { mode: 0o600 });
-    renameSync(tmp, this.file);
+    writeJSON(this.file, list, true, { mkdir: true });
   }
   // Most recently used first.
   list() {
@@ -237,74 +229,12 @@ export async function suggest(
   );
 }
 export function structured(chunks: string[], code: number | null): unknown {
-  if (code !== 0)
-    throw Error("Claude Code 실행 실패 · 로그인과 사용량을 확인하세요");
-  const event = chunks
-    .join("")
-    .split("\n")
-    .filter((s) => s.trim().startsWith("{"))
-    .map((s) => {
-      try {
-        return JSON.parse(s);
-      } catch {
-        return undefined;
-      }
-    })
-    .findLast((e) => e?.type === "result");
-  if (event?.subtype !== "success" || event.is_error)
-    throw Error("Claude 응답이 완료되지 않았습니다");
-  if (event.structured_output) return event.structured_output;
-  try {
-    return JSON.parse(event.result);
-  } catch {
-    throw Error("Claude 응답 형식이 올바르지 않습니다");
-  }
+  return parseStructuredResult(chunks, code);
 }
 // claude -p without tools, run outside any project.
 export const claudeAsk: Ask = (prompt, schema, signal) =>
-  new Promise((resolve, reject) => {
-    if (!binary) return reject(Error("Claude Code 설치가 필요합니다"));
-    const child = spawn(
-      binary,
-      [
-        "-p",
-        "--verbose",
-        "--output-format",
-        "stream-json",
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--no-session-persistence",
-        "--setting-sources",
-        "",
-        "--json-schema",
-        JSON.stringify(schema),
-      ],
-      { cwd: tmpdir(), signal, timeout: 120000 },
-    );
-    const chunks: string[] = [];
-    child.stdout.setEncoding("utf8").on("data", (s) => chunks.push(s));
-    child.stderr.resume();
-    child.on("error", (e) =>
-      reject(signal.aborted ? Error("프로젝트 찾기를 취소했습니다") : e),
-    );
-    child.on("close", (code) => {
-      if (signal.aborted) return reject(Error("프로젝트 찾기를 취소했습니다"));
-      try {
-        resolve(structured(chunks, code));
-      } catch (e) {
-        reject(e);
-      }
-    });
-    child.stdin.on("error", () => {});
-    child.stdin.end(prompt);
-  });
-// The person's decision, applied only after they confirmed it: a folder they
-// picked, an existing project, or a new project to create.
-export type Choice =
-  | { kind: "folder"; path: string }
-  | { kind: "project"; id: string }
-  | { kind: "new"; name: string };
+  claudeStructured(prompt, schema, signal, "프로젝트 찾기를 취소했습니다");
+export type Choice = ProjectChoice;
 export function choice(raw: unknown): Choice {
   const c = (raw ?? {}) as Record<string, unknown>;
   const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
