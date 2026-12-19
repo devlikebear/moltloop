@@ -1,7 +1,7 @@
 import { BrowserWindow, dialog, clipboard } from "electron";
 import { join, resolve } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
-import { binary } from "./claude";
+import { binary, MISSING } from "./claude";
 import { Promotion } from "./promote";
 import { PolicyLab } from "./demo";
 import { compose, files, saveImage } from "./attach";
@@ -309,9 +309,14 @@ export function open(host: Host, store: string) {
                       ? "마무리 정책으로 끝나 작업 폴더를 정리한 목표입니다. 새 목표를 시작하세요"
                       : "목표의 작업 폴더(워크트리)가 없습니다 · " + where.path,
                   );
+                // Never end without a session or a reason on screen.
+                if (!session.memory.goal)
+                  throw Error(
+                    "이어서 실행할 목표가 없습니다. 새 목표를 시작하세요",
+                  );
+                if (!binary) throw Error(MISSING);
                 host.resetTerminal();
-                if (session.memory.goal)
-                  await session.open(where?.path ?? root, name === "resume");
+                await session.open(where?.path ?? root, name === "resume");
               } finally {
                 starting = false;
               }
