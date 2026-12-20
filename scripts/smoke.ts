@@ -432,6 +432,18 @@ if (!live) {
       .waitFor();
     assert.equal(await p.locator("main > section .primary").count(), 1);
   };
+  // Finder also gives only launchd's PATH; the login shell's startup files add
+  // the folder with the stand-in claude.
+  const shell = join(dir, "login-shell");
+  writeFileSync(
+    shell,
+    `#!/bin/sh
+export PATH="${dir}:${process.env.PATH}"
+for c; do :; done
+exec /bin/sh -c "$c"
+`,
+    { mode: 0o755 },
+  );
   for (const first of [true, false]) {
     const finder = await electron.launch({
       cwd: "/",
@@ -439,7 +451,8 @@ if (!live) {
       env: {
         ...process.env,
         MOLTLOOP_HOME: dir,
-        PATH: dir + ":" + process.env.PATH,
+        PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        SHELL: shell,
       },
     });
     try {
