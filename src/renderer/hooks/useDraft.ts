@@ -4,8 +4,9 @@ import type { Draft } from "../../shared";
 // write in the main process: wait for a pause in typing instead.
 export const DRAFT_DELAY = 300;
 // Saves the draft after a pause. A pending draft is written at once when the
-// view goes away (unmount, scope or epoch change, window unload), so typing
-// is never lost.
+// view goes away (unmount, epoch change, window unload). When main has already
+// moved to another scope it drops that late write, so flush before any action
+// that can change the scope.
 export function useDraft(scope: string, enabled: boolean, data: Draft) {
   const latest = useRef(data);
   const live = useRef({ scope, enabled });

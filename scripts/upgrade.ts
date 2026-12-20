@@ -5,6 +5,7 @@ import {
   writeFileSync,
   readFileSync,
   cpSync,
+  readdirSync,
   existsSync,
 } from "node:fs";
 import assert from "node:assert/strict";
@@ -57,61 +58,111 @@ const mutate = (file: string, a: string, b: string) => {
   assert.ok(old.includes(a));
   writeFileSync(path, old.replace(a, b));
 };
+// A candidate window opens only after the type check, unit tests, build and
+// smoke test pass: about a minute in all, most of it the last two suites.
+const CHECK = 180000;
+const opening = () => instance.waitForEvent("window", { timeout: CHECK });
+// The candidate window, or the reason the app gives for rejecting it.
+const opened = (view: Page, next: Promise<Page>) => {
+  const reason = view
+    .locator("aside")
+    .filter({ hasText: /실패|불일치|변경됐|초과|재실행/ })
+    .first();
+  return Promise.race([
+    next,
+    reason.waitFor({ timeout: CHECK }).then(async () => {
+      throw Error(await reason.innerText());
+    }),
+  ]);
+};
+const candidate = async (view: Page) => {
+  const next = opening();
+  await btn(view, "새 버전 검증").click();
+  // The previous failure stays on screen until the check has started.
+  await btn(view, "검증 취소").waitFor();
+  const found = await opened(view, next);
+  await found
+    .getByText(/미리보기$/)
+    .first()
+    .waitFor();
+  return found;
+};
 try {
   const p = await instance.firstWindow();
   watch(p);
-  const paths = [join(dir, "package.json"), join(dir, "tsconfig.json")];
-  await instance.evaluate(
-    ({ dialog }, paths) => {
-      dialog.showOpenDialogSync = ((...args: any[]) =>
-        args.at(-1).properties.includes("openDirectory")
-          ? [paths[0]]
-          : paths.slice(1)) as any;
-    },
-    [join(dir, "src"), ...paths],
-  );
-  await p.locator("textarea").first().fill("keep draft");
-  await btn(p, "＋ 첨부").click();
-  await p.locator(".chips li").nth(1).waitFor();
-  await p.locator("header button").first().click();
-  await p.getByText("▱　src　⌄").waitFor();
-  assert.equal(await p.locator("textarea").first().inputValue(), "");
-  assert.equal(await p.locator(".chips li").count(), 0);
-  await instance.evaluate(
-    ({ dialog }, paths) => {
-      dialog.showOpenDialogSync = ((...args: any[]) =>
-        args.at(-1).properties.includes("openDirectory")
-          ? [paths[0]]
-          : paths.slice(1)) as any;
-    },
-    [dir, ...paths],
-  );
-  await p.locator("header button").first().click();
-  await p.locator(".chips li").nth(1).waitFor();
-  assert.equal(await p.locator("textarea").first().inputValue(), "keep draft");
-  await p.locator(".contract textarea").first().fill("upgrade criterion");
-  await p.getByText(/새 목표 시작/).click();
-  await p.getByText(/작업 차단/).waitFor();
-  const pid = readFileSync(join(dir, "pids"), "utf8");
-  const parallel = join(dir, "parallel");
-  mkdirSync(parallel);
-  await instance.evaluate(
-    ({ dialog }, paths) => {
-      dialog.showOpenDialogSync = ((...args: any[]) =>
-        args.at(-1).properties.includes("openDirectory")
-          ? [paths[0]]
-          : paths.slice(1)) as any;
-    },
-    [parallel, ...paths],
-  );
+  const files = [join(dir, "package.json"), join(dir, "tsconfig.json")];
+  // Answer the native dialogs: this folder, or the two attachments.
+  const answer = (folder: string) =>
+    instance.evaluate(
+      ({ dialog }, [folder, ...files]) => {
+        dialog.showOpenDialogSync = ((...args: any[]) =>
+          args.at(-1).properties.includes("openDirectory")
+            ? [folder]
+            : files) as any;
+      },
+      [folder, ...files],
+    );
   const select = async (view: Page, title: string) => {
     await view
       .locator(".lane button[aria-pressed]", { hasText: title })
       .click();
     await view.locator(".lane[data-current]", { hasText: title }).waitFor();
   };
+  // Change the shown lane's folder from the header.
+  const move = async (folder: string, title: string) => {
+    await answer(folder);
+    await p.locator("header button").first().click();
+    await p
+      .locator("header button")
+      .first()
+      .filter({ hasText: title })
+      .waitFor();
+    await p.locator(".lane[data-current]", { hasText: title }).waitFor();
+  };
+  const composer = p.locator(".composer textarea");
+  const chips = p.locator(".composer .chips li");
+  const holds = async (goal: string, count: number) => {
+    assert.equal(await composer.inputValue(), goal);
+    assert.equal(await chips.count(), count);
+  };
+  await answer(dir);
+  await composer.fill("keep draft");
+  await btn(p, "＋ 첨부").click();
+  await chips.nth(1).waitFor();
+  // The goal being written moves along when its lane changes project.
+  await move(join(dir, "src"), "src");
+  await holds("keep draft", 2);
+  // Drafts stay apart otherwise: a new lane starts empty, and so does the
+  // project the goal moved away from.
   await btn(p, "＋ 병렬 작업").click();
-  await p.locator(".composer textarea").fill("other task");
+  await p.locator(".lane[data-current]", { hasText: "src 2" }).waitFor();
+  await holds("", 0);
+  await move(dir, "molt-version-");
+  await holds("", 0);
+  // Switching at once, before the save delay, must not lose what was typed.
+  await composer.fill("typed just now");
+  await select(p, "src");
+  await holds("keep draft", 2);
+  await select(p, "molt-version-");
+  await holds("typed just now", 0);
+  await select(p, "src");
+  await p.getByRole("button", { name: /^molt-version-.* 닫기$/ }).click();
+  await p.locator(".lane").nth(1).waitFor({ state: "detached" });
+  await move(dir, "molt-version-");
+  await holds("keep draft", 2);
+  await p.locator(".contract textarea").first().fill("upgrade criterion");
+  await p.getByText(/새 목표 시작/).click();
+  await p.getByText(/작업 차단/).waitFor();
+  const pid = readFileSync(join(dir, "pids"), "utf8");
+  const parallel = join(dir, "parallel");
+  mkdirSync(parallel);
+  // A parallel lane opens in the shown folder; choose its project after.
+  await btn(p, "＋ 병렬 작업").click();
+  await p
+    .locator(".lane[data-current]", { hasText: /^● molt-version-\S+ 2 / })
+    .waitFor();
+  await move(parallel, "parallel");
+  await composer.fill("other task");
   await p.locator(".contract textarea").first().fill("other criterion");
   await p.getByText(/새 목표 시작/).click();
   await p.getByText(/작업 차단/).waitFor();
@@ -137,6 +188,13 @@ try {
     'label = "사용 창 검증 대기 v2"',
   );
   mutate("src/main/session.ts", "검증 결과 검토", "검증 결과 검토 v2");
+  // Unit tests pin this status, and the candidate must pass them: a change
+  // like this one updates its tests too.
+  for (const name of readdirSync(join(dir, "tests"))) {
+    const path = join(dir, "tests", name);
+    const text = readFileSync(path, "utf8");
+    writeFileSync(path, text.replaceAll("검증 결과 검토", "검증 결과 검토 v2"));
+  }
   mutate("src/renderer/App.tsx", "기억 보기", "기억 보기 v2");
   mutate(
     "src/preload/index.ts",
@@ -144,7 +202,7 @@ try {
     "const changed = true; const api =",
   );
   mutate("src/main/desktop.ts", "width:", "width: /* new desktop */");
-  const wait = instance.waitForEvent("window", { timeout: 35000 });
+  const next = opening();
   await box(p).fill("trigger automatic check");
   await p.getByText(/즉시 전송/).click();
   await p
@@ -154,15 +212,7 @@ try {
   await box(p).fill("continue test");
   await btn(p, "＋").click();
   await p.locator(".chips li").nth(1).waitFor();
-  const failure = p
-    .locator("aside")
-    .filter({ hasText: /실패|불일치|변경됐|초과|재실행/ })
-    .first()
-    .waitFor({ timeout: 90000 })
-    .then(async () => {
-      throw Error(await p.locator("aside").first().innerText());
-    });
-  const q = await Promise.race([wait, failure]);
+  const q = await opened(p, next);
   await q
     .getByText(/미리보기$/)
     .first()
@@ -203,28 +253,16 @@ try {
   assert.equal(await box(p).inputValue(), "");
   assert.equal(readFileSync(join(dir, "pids"), "utf8"), pid);
   mutate("src/renderer/App.tsx", "기억 보기 v2", "기억 보기 v3");
-  const candidate = async () => {
-    const next = instance.waitForEvent("window", { timeout: 55000 });
-    await btn(p, "새 버전 검증").click();
-    const view = await next;
-    await view
-      .getByText(/미리보기$/)
-      .first()
-      .waitFor();
-    return view;
-  };
-  await candidate();
+  await candidate(p);
   mutate("src/renderer/App.tsx", "기억 보기 v3", "기억 보기 v4");
   await btn(p, "적용 후 이어가기").click();
   await p.getByText(/작업 또는 코드가 변경/).waitFor();
-  const r = await candidate();
+  const r = await candidate(p);
   await btn(p, "적용 후 이어가기").click();
   await r.getByText("사용 창 검증 대기 v2").waitFor();
   // The new manager must also be able to run another upgrade itself.
   mutate("src/main/index.ts", "사용 창 검증 대기 v2", "사용 창 검증 대기 v3");
-  const more = instance.waitForEvent("window", { timeout: 60000 });
-  await btn(r, "새 버전 검증").click();
-  const third = await more;
+  const third = await candidate(r);
   await btn(third, "적용 후 이어가기").click();
   await third.getByText("사용 창 검증 대기 v3").waitFor();
   assert.equal(await third.locator(".lane[data-active]").count(), 2);
