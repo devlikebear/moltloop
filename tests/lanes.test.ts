@@ -93,3 +93,24 @@ test("unknown lanes are rejected", () => {
   const lanes = new Lanes(make, "/a");
   expect(() => lanes.select(99)).toThrow();
 });
+test("opening a dashboard task shows the lane of exactly that folder and slot", () => {
+  const lanes = new Lanes(make, "/home");
+  const blank = lanes.current;
+  // An idle blank lane is replaced rather than piling up lanes.
+  const a1 = lanes.open("/a", 1, () => true);
+  expect([a1.root, a1.slot]).toEqual(["/a", 1]);
+  expect(lanes.list).toEqual([a1]);
+  expect(lanes.list).not.toContain(blank);
+  // Opening it again selects the same lane.
+  lanes.spawn("/b");
+  expect(lanes.open("/a", 1, () => true)).toBe(a1);
+  expect(lanes.current).toBe(a1);
+  // A running or non-reusable lane stays; the task gets a lane beside it.
+  a1.pty = {};
+  const a0 = lanes.open("/a", 0, () => true);
+  expect(lanes.list).toContain(a1);
+  expect([a0.root, a0.slot]).toEqual(["/a", 0]);
+  const c = lanes.open("/c", 0, () => false);
+  expect(lanes.list).toContain(a0);
+  expect(lanes.current).toBe(c);
+});
