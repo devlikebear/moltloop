@@ -94,6 +94,11 @@ try {
   p.on("console", (m) => console.log(m.text().slice(0, 200)));
   p.on("pageerror", (e) => console.log(e.message));
   p.setDefaultTimeout(live ? 90000 : 8000);
+  // The window opens on the dashboard; a new goal starts from its button.
+  await p.locator(".dashboard").waitFor();
+  assert.equal(await p.getByRole("tab").count(), 3);
+  assert.equal(await p.locator(".steps").count(), 0);
+  await p.getByRole("button", { name: "＋ 새 목표" }).click();
   // Lane tabs repeat each session's status; assert against the shown lane.
   const view = p.locator("main > :not(.lanes)");
   const click = (s: string) =>
@@ -364,6 +369,22 @@ try {
     assert.equal(await p.locator(".lane").count(), 1);
     await click("종료");
     await view.getByText(/이전 작업/).waitFor();
+    // Home shows the dashboard from any screen; choosing the task returns
+    // to its lane's screen.
+    await p.getByRole("button", { name: /^⌂/ }).click();
+    await p.locator(".dashboard").waitFor();
+    assert.equal(await p.locator(".steps").count(), 0);
+    const card = p
+      .locator(".task")
+      .filter({ has: p.locator(".meta b", { hasText: /^molt-smoke/ }) });
+    for (const tab of ["진행 중", "완료"]) {
+      await p.getByRole("tab", { name: new RegExp(tab) }).click();
+      if (await card.count()) break;
+    }
+    await p.screenshot({ path: join(dir, "dashboard.png") });
+    await card.locator("time").waitFor();
+    await card.locator(".open").click();
+    await view.getByText(/이전 작업/).waitFor();
     await click("기억 보기");
     await p
       .locator("pre")
@@ -458,6 +479,7 @@ exec /bin/sh -c "$c"
     try {
       const p = await finder.firstWindow();
       p.setDefaultTimeout(8000);
+      await p.getByRole("button", { name: "＋ 새 목표" }).click();
       if (first) {
         await stage(p, "프로젝트 선택");
         assert.equal(await p.locator(".composer").count(), 0);
@@ -614,6 +636,7 @@ if (!live) {
   try {
     const p = await app.firstWindow();
     p.setDefaultTimeout(15000);
+    await p.getByRole("button", { name: "＋ 새 목표" }).click();
     const start = p.getByRole("button", { name: /새 목표 시작/ });
     await p.locator(".composer textarea").fill("finish goal");
     await p.locator(".contract textarea").nth(0).fill("feature committed");

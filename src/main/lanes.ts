@@ -59,6 +59,18 @@ export class Lanes<T extends Base> {
     this.current = this.add(root);
     return this.current;
   }
+  // Show the lane for exactly this folder and slot: the one that has it, or
+  // a new one in its place when the shown lane is idle and reusable (a blank
+  // start), otherwise a new lane beside the others.
+  open(root: string, slot: number, reusable: (lane: T) => boolean) {
+    const found = this.list.find((l) => l.root === root && l.slot === slot);
+    if (found) return (this.current = found);
+    const lane = Object.assign(this.make(root, slot), { id: ++this.seq });
+    if (!this.current.pty && reusable(this.current))
+      this.list[this.list.indexOf(this.current)] = lane;
+    else this.list.push(lane);
+    return (this.current = lane);
+  }
   select(id: number) {
     const lane = this.list.find((l) => l.id === id);
     if (!lane) throw Error("없는 작업 창입니다");

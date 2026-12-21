@@ -12,6 +12,7 @@ import {
   assertScope,
   contract,
   type ActName,
+  type TaskAction,
   type WindowDetails,
 } from "../shared";
 import type { Host } from "./index";
@@ -148,6 +149,36 @@ export function open(host: Host, store: string) {
     },
   );
   ipc.on("project-cancel", () => matching?.abort());
+  // Dashboard: list, open, archive, restore and delete tasks. Delete asks the
+  // person in a native dialog first; main refuses running tasks either way.
+  ipc.handle("tasks", (_, action: TaskAction, key: unknown) => {
+    if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
+    if (action !== "list") {
+      if (host.locked()) throw Error("버전 검증을 먼저 마무리하세요");
+      if (isBusy() || host.session.sending) throw Error("입력 처리 중입니다");
+    }
+    try {
+      return host.tasks(
+        action,
+        key,
+        (task) =>
+          dialog.showMessageBoxSync(win, {
+            type: "warning",
+            buttons: ["삭제", "취소"],
+            defaultId: 1,
+            cancelId: 1,
+            message: "이 작업을 삭제할까요?",
+            detail:
+              task.name +
+              " · " +
+              task.goal.slice(0, 200) +
+              "\n\n이 작업의 기억 기록과 보관 표시를 지웁니다. 프로젝트 폴더의 파일, git 브랜치, worktree는 그대로 둡니다.",
+          }) === 0,
+      );
+    } finally {
+      if (action !== "list") refresh();
+    }
+  });
   ipc.on("input", (_, s, key) => {
     if (host.owns(win) && key === host.scope()) {
       host.session.typed(s);
@@ -213,6 +244,8 @@ export function open(host: Host, store: string) {
             "now",
             "toggle",
             "suggest",
+            "home",
+            "work",
           ].includes(name)
         )
           throw Error("버전 검증을 먼저 마무리하세요");
@@ -221,6 +254,12 @@ export function open(host: Host, store: string) {
           case "lane":
             if (isBusy() || session.sending) throw Error("입력 처리 중입니다");
             host.pick(Number(raw));
+            break;
+          case "home":
+            host.home();
+            break;
+          case "work":
+            host.show();
             break;
           case "lane-close":
             host.close(Number(raw));

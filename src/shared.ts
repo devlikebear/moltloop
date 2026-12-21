@@ -170,6 +170,24 @@ export type LaneSummary = {
   attention: boolean;
   current: boolean;
 };
+// Dashboard: one task per folder and slot, the latest goal in its record.
+// active: work remains or its lane is running; done: it has a finished
+// summary; archived: the person put it away.
+export type TaskState = "active" | "done" | "archived";
+export type DashboardTask = {
+  key: string;
+  root: string;
+  name: string;
+  slot: number;
+  task: number;
+  goal: string;
+  finished: string;
+  state: TaskState;
+  running: boolean;
+  // Last activity, ISO time.
+  time: string;
+};
+export type TaskAction = "list" | "open" | "archive" | "restore" | "remove";
 // A registered project folder. goals: most recent first.
 export type ProjectSummary = {
   id: string;
@@ -220,6 +238,8 @@ export type ActName =
   | "lane"
   | "lane-close"
   | "lane-new"
+  | "home"
+  | "work"
   | "folder"
   | "start"
   | "resume"
@@ -282,4 +302,6 @@ export type AppState = WindowDetails & {
   preview: boolean;
   verified: boolean;
   safe: boolean;
+  // Which screen the window shows: the dashboard or the lane's work.
+  view: "home" | "work";
 };

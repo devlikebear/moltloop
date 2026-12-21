@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { contract, type Contract } from "../shared";
 import { parseJSONL } from "./fs";
@@ -27,6 +33,15 @@ function legacyFinished(rows: Entry[]) {
     return "";
   return last.text.replace(/ · (추천|자동 진행 한도).*$/, "");
 }
+// Where a folder's record lives; slot: a further lane in the same folder.
+export function memoryFile(dir: string, root: string, slot = 0) {
+  return join(
+    dir,
+    createHash("sha256")
+      .update(slot ? root + "\0" + slot : root)
+      .digest("hex") + ".jsonl",
+  );
+}
 export class Memory {
   private path: string;
   private rows: Entry[] = [];
@@ -34,12 +49,7 @@ export class Memory {
   // slot: a further lane in the same folder keeps its own record.
   constructor(dir: string, root: string, slot = 0) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    this.path = join(
-      dir,
-      createHash("sha256")
-        .update(slot ? root + "\0" + slot : root)
-        .digest("hex") + ".jsonl",
-    );
+    this.path = memoryFile(dir, root, slot);
     // A corrupt line (a crash mid-append, a manual edit) is skipped rather
     // than losing the whole project history.
     if (existsSync(this.path))
@@ -124,6 +134,16 @@ export class Memory {
     };
     appendFileSync(this.path, JSON.stringify(row) + "\n", { mode: 0o600 });
     this.rows.push(row);
+  }
+  // When the record last changed: the newest row's time, or "".
+  get time() {
+    return this.rows.at(-1)?.time ?? "";
+  }
+  // Erase this record entirely; only the record file, nothing else.
+  forget() {
+    rmSync(this.path, { force: true });
+    this.rows = [];
+    this.task = 0;
   }
   get goal() {
     return this.rows.findLast((r) => r.kind === "goal")?.text ?? "";
