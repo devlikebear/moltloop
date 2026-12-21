@@ -22,3 +22,15 @@ export const tilde = (user: string | undefined, p: string) =>
   user && (p === user || p.startsWith(user + "/"))
     ? "~" + p.slice(user.length)
     : p;
+// A task's last activity, in Korean local time; "" when unknown.
+export const when = (iso: string) => {
+  const date = new Date(iso);
+  return iso && !isNaN(date.getTime())
+    ? date.toLocaleString("ko-KR", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "기록 없음";
+};

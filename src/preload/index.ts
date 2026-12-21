@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   ActName,
   AppState,
+  DashboardTask,
   Draft,
   ProjectChoice,
   ProjectList,
@@ -11,6 +12,14 @@ import type {
   RefineTerms,
   Turn,
 } from "../shared";
+function tasks(action: "list"): Promise<DashboardTask[]>;
+function tasks(
+  action: "open" | "archive" | "restore" | "remove",
+  key: string,
+): Promise<boolean>;
+function tasks(action: string, key?: string) {
+  return ipcRenderer.invoke("tasks", action, key);
+}
 function project(action: "list", scope: string): Promise<ProjectList>;
 function project(
   action: "suggest",
@@ -65,6 +74,7 @@ const api = {
     ipcRenderer.invoke("refine", scope, chat, draft, files, terms),
   refineCancel: () => ipcRenderer.send("refine-cancel"),
   project,
+  tasks,
   projectCancel: () => ipcRenderer.send("project-cancel"),
   paste: async (file: File): Promise<string> =>
     ipcRenderer.invoke(

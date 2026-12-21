@@ -710,3 +710,147 @@ main > section:not([data-step="0"]):not([data-step="1"]) .composer .where {
   font-size: 13px;
   color: #9a5b12;
 }
+/* The home dashboard: tasks of every recent folder, by state. */
+header button[aria-pressed="true"] {
+  background: #e3efe8;
+  color: #106a50;
+}
+.dashboard {
+  width: min(860px, 90%);
+  margin: 0 auto;
+  padding: 26px 0 6vh;
+  overflow-y: auto;
+  flex: 1;
+}
+.dashboard .heading {
+  display: flex;
+  align-items: center;
+}
+.dashboard h1 {
+  margin: 0;
+  font-size: 30px;
+}
+.dashboard > p {
+  color: #6a8579;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.tabs {
+  gap: 6px;
+  margin: 20px 0 14px;
+}
+.tabs button {
+  background: transparent;
+  color: #42594f;
+}
+.tabs button[aria-selected="true"] {
+  background: #e3efe8;
+  color: #106a50;
+}
+.tabs small {
+  margin-left: 4px;
+  color: #6a8579;
+}
+.notice {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fff4ec;
+  color: #a4400f;
+  font-size: 13px;
+  font-weight: 600;
+}
+.tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tasks .empty {
+  padding: 26px;
+  text-align: center;
+  color: #6a8579;
+  border: 1px dashed #d8e3db;
+  border-radius: 18px;
+}
+.task {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: white;
+  border: 1px solid #d8e3db;
+  border-radius: 18px;
+  padding: 8px 12px 8px 8px;
+}
+.task[data-running] {
+  border-color: #9cc9b4;
+}
+.task .open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  text-align: left;
+  background: transparent;
+  white-space: normal;
+  padding: 10px 12px;
+}
+.task .open:hover {
+  background: #f3f7f4;
+  filter: none;
+}
+.task .meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.task .badge {
+  font-style: normal;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: #e8eee9;
+  color: #42594f;
+}
+.task[data-state="done"] .badge {
+  background: #e3efe8;
+  color: #106a50;
+}
+.task[data-running] .badge {
+  background: #106a50;
+  color: white;
+}
+.task time {
+  color: #6a8579;
+  font-weight: 450;
+}
+.task strong {
+  font-size: 15px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.task .done {
+  color: #106a50;
+  font-weight: 600;
+}
+.task .actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 220px;
+}
+.task .why {
+  color: #a4400f;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.danger {
+  color: #a4400f;
+}

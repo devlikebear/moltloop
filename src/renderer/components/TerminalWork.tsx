@@ -17,6 +17,7 @@ const COMMANDS = {
 // The running session: goal bar, slash commands, the terminal and the
 // prompt bar.
 export function TerminalWork({
+  hidden,
   s,
   f,
   act,
@@ -24,6 +25,8 @@ export function TerminalWork({
   pending,
   lock,
 }: {
+  // The dashboard is shown: the terminal stays mounted, out of sight.
+  hidden?: boolean;
   s: AppState;
   f: Form;
   act: Act;
@@ -75,7 +78,7 @@ export function TerminalWork({
       resize(t.cols, t.rows, s.scope);
       t.focus();
     }
-  }, [s?.active]);
+  }, [s?.active, hidden]);
   async function send(now: boolean) {
     if (pending) return;
     if (message.trim() || promptFiles.list.length) {
@@ -88,7 +91,7 @@ export function TerminalWork({
     }
   }
   return (
-    <div className="work" hidden={!s?.active}>
+    <div className="work" hidden={!s?.active || hidden}>
       <article>
         <strong>{s && stripAttached(s.goal)}</strong>
         {!!(

@@ -14,6 +14,7 @@ import { UpdateBar } from "./components/UpdateBar";
 import { ProjectPicker, type Finding } from "./components/ProjectPicker";
 import { GoalSetup } from "./components/GoalSetup";
 import { TerminalWork } from "./components/TerminalWork";
+import { Dashboard } from "./components/Dashboard";
 import { SideDrawer, type Tab } from "./components/SideDrawer";
 import { list, name, tilde } from "./ui";
 const { act: invoke, listen, pick, paste, pathOf } = window.loop;
@@ -105,12 +106,20 @@ function Workspace({ s }: { s: AppState }) {
     if (ok && mode === "start") f.clearGoal();
   };
   const toggle = (name: Tab) => show(tab === name ? "" : name);
+  const home = s.view === "home";
   return (
     <main>
       <header>
         <h2>
           <i>∞</i> Moltloop
         </h2>
+        <button
+          aria-pressed={home}
+          title="작업 대시보드로 돌아갑니다 · 실행 중인 작업은 계속됩니다"
+          onClick={() => act("home")}
+        >
+          ⌂　홈
+        </button>
         <button
           disabled={s.active || s.busy}
           title={s.chosen ? s.root : "프로젝트 폴더를 선택하세요"}
@@ -134,8 +143,9 @@ function Workspace({ s }: { s: AppState }) {
         problem={problem}
         report={report}
       />
-      <Steps step={step} />
-      {!s.active && (
+      {home && <Dashboard s={s} act={act} />}
+      {!home && <Steps step={step} />}
+      {!home && !s.active && (
         <section data-step={step}>
           <small>
             ●　CLAUDE CODE　 /　 {s.installed ? "연결 준비됨" : "설치 필요"}
@@ -198,6 +208,7 @@ function Workspace({ s }: { s: AppState }) {
         </section>
       )}
       <TerminalWork
+        hidden={home}
         s={s}
         f={f}
         act={act}

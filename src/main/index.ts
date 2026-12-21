@@ -9,12 +9,15 @@ import { Session } from "./session";
 import { Lanes } from "./lanes";
 import { recent, remember, usable } from "./recent";
 import { snapshot, checkpoint, readJSON, validate } from "./update";
+import * as dashboard from "./dashboard";
 import { fingerprint } from "./build-id";
 import {
   scopeKey,
   written,
   type AppState,
+  type DashboardTask,
   type Draft,
+  type TaskAction,
   type LaneSummary,
 } from "../shared";
 import type * as Desktop from "./desktop";
@@ -40,6 +43,7 @@ type Transfer = {
   source: string;
   target: string;
   current: number;
+  view?: "home" | "work";
   list: {
     id: number;
     root: string;
@@ -92,6 +96,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       rmSync(path, { recursive: true, force: true, maxRetries: 2 });
   }
   let autoCheck = saved?.autoCheck ?? true;
+  // The window opens on the dashboard; choosing a task shows its lane.
+  let screen: "home" | "work" = saved?.view ?? "home";
   // One lane per goal; several may share a folder. Every lane owns a Claude
   // Code PTY that keeps running while another lane is shown; only the shown
   // lane streams to the window.
@@ -173,6 +179,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       source: active.build,
       target: to.build,
       current: lanes.current.id,
+      view: screen,
       list: lanes.list.map(({ id, root, slot, buffer, session }) => ({
         id,
         root,
@@ -261,6 +268,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         preview: reviewing,
         verified,
         safe: lanes.safe(),
+        view: screen,
       };
       view.win.webContents.send("state", state);
     }
@@ -324,7 +332,61 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     if (closed) app.quit();
   }
   function show() {
+    screen = "work";
     replay();
+  }
+  const live = () =>
+    lanes.list.map((l) => ({
+      root: l.root,
+      slot: l.slot,
+      running: !!l.pty,
+      memory: l.session.memory,
+    }));
+  // Dashboard requests. The task named by the renderer must be one the
+  // dashboard lists now, so a stale or forged request changes nothing.
+  function tasks(
+    action: TaskAction,
+    key: unknown,
+    confirm: (task: DashboardTask) => boolean,
+  ): DashboardTask[] | boolean {
+    const list = dashboard.collect(store, folders, live());
+    if (action === "list") return list;
+    const task = list.find((t) => t.key === key);
+    if (!task) throw Error(dashboard.REFUSE.stale);
+    const lane = lanes.list.find(
+      (l) => l.root === task.root && l.slot === task.slot,
+    );
+    const running = !!lane?.pty;
+    if (action === "open") {
+      lanes.open(
+        task.root,
+        task.slot,
+        (l) => !l.session.memory.goal && !written(drafts[keyOf(l)]),
+      );
+      if (folders.includes(task.root)) choose(task.root);
+      show();
+      return true;
+    }
+    if (action === "archive") dashboard.archive(store, task.key, running);
+    else if (action === "restore") dashboard.restore(store, task.key);
+    else if (action === "remove") {
+      const removed = dashboard.remove(
+        store,
+        task,
+        running,
+        () => confirm(task),
+        lane?.session.memory,
+      );
+      if (!removed) return false;
+      if (drafts[task.key]) {
+        delete drafts[task.key];
+        checkpoint(prefix + ".json", drafts);
+      }
+      // The lane's scope changed with its record: remount the window.
+      if (lane === lanes.current) replay();
+    } else throw Error("알 수 없는 작업 요청입니다");
+    refresh();
+    return true;
   }
   // Changing the folder of an idle lane takes the goal being written along:
   // a goal is written and refined first, and its folder settled last.
@@ -617,8 +679,18 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       }
       show();
     },
+    tasks,
+    show,
+    // The header's home button: back to the dashboard, lanes keep running.
+    home() {
+      screen = "home";
+      refresh();
+    },
     pick(id: number) {
-      if (lanes.current.id === id) return;
+      if (lanes.current.id === id) {
+        if (screen !== "work") show();
+        return;
+      }
       lanes.select(id);
       show();
     },
