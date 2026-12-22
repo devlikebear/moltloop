@@ -105,6 +105,8 @@ export type Draft = {
   // Wrap-up policy, and the policy the person consented to run unattended.
   finish?: string;
   consent?: string;
+  // When main last saved it, for the home dashboard's activity time.
+  saved?: string;
 };
 // A draft holds something of the goal being written, worth carrying along.
 export function written(draft?: Draft) {
@@ -235,7 +237,14 @@ export type ActName =
   | "fix"
   | "apply"
   | "discard"
-  | "undo";
+  | "undo"
+  // Home dashboard: show it, go back to the work screen, open an item's
+  // folder and slot (optionally resuming it), create new work, delete a draft.
+  | "home"
+  | "work"
+  | "open"
+  | "create"
+  | "forget";
 // The window's own part of the state: Claude installation, the last error,
 // and the retry policy experiment.
 export type WindowDetails = {
@@ -258,6 +267,8 @@ export type AppState = WindowDetails & {
   scope: string;
   epoch: number;
   draft?: Draft;
+  // The home dashboard is shown instead of the work screen.
+  dashboard: boolean;
   home: boolean;
   status: string;
   reason: string;
@@ -282,4 +293,43 @@ export type AppState = WindowDetails & {
   preview: boolean;
   verified: boolean;
   safe: boolean;
+};
+// Home dashboard. running: a live Claude Code session. waiting: a draft not
+// started yet, or a folder/slot's current goal that is neither finished nor
+// running. done: tasks recorded as finished.
+export type BoardGroup = "running" | "waiting" | "done";
+export type BoardKind = "live" | "stopped" | "draft" | "done";
+export type BoardItem = {
+  key: string;
+  group: BoardGroup;
+  kind: BoardKind;
+  root: string;
+  slot: number;
+  task: number;
+  project: string;
+  // The goal without the attached-file suffix.
+  goal: string;
+  status: string;
+  // How a finished task ended; "" otherwise.
+  ended: string;
+  // Last activity, ISO time; "" when unknown.
+  time: string;
+  // Waiting for permission or input.
+  attention: boolean;
+  // The draft's store key, for drafts.
+  draft?: string;
+};
+export type Board = {
+  running: BoardItem[];
+  waiting: BoardItem[];
+  done: BoardItem[];
+  // Corrupt history lines skipped while reading.
+  skipped: number;
+};
+export type BoardTarget = { root: string; slot: number; task?: number };
+export type BoardRecord = {
+  goal: string;
+  ended: string;
+  project: string;
+  rows: { time: string; kind: string; text: string }[];
 };
