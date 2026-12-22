@@ -40,14 +40,6 @@ export function useDraft(scope: string, enabled: boolean, data: Draft) {
       send(latest.current);
     };
   }, []);
-  return {
-    // Write the pending draft now.
-    flush: () => send(latest.current),
-    // Replace the draft right away (for example after a goal starts): a
-    // timer armed before the reset can no longer write the older text.
-    reset: (next: Draft) => {
-      latest.current = next;
-      send(next);
-    },
-  };
+  // Write the pending draft now.
+  return () => send(latest.current);
 }

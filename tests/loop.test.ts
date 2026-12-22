@@ -1,3 +1,4 @@
+import { log } from "./log";
 import { test, expect, vi, beforeEach, afterEach } from "vitest";
 import { Session } from "../src/main/session";
 import { Memory } from "../src/main/memory";
@@ -209,7 +210,7 @@ test("a verified turn records its completion explicitly", () => {
   s.suggest = false;
   s.hook({ event: "Stop", last: "DONE: ok" });
   expect(s.memory.finished).toBe("완료 보고 · 검증 결과 검토");
-  expect(s.memory.history()).toMatch(
+  expect(log(s.memory)).toMatch(
     / finished · 완료 보고 · 검증 결과 검토$/m,
   );
   user(s, "one more");

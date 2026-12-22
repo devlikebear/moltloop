@@ -66,7 +66,7 @@ const opening = () => instance.waitForEvent("window", { timeout: CHECK });
 // The candidate window, or the reason the app gives for rejecting it.
 const opened = (view: Page, next: Promise<Page>) => {
   const reason = view
-    .locator("aside")
+    .locator(".notice")
     .filter({ hasText: /실패|불일치|변경됐|초과|재실행/ })
     .first();
   return Promise.race([
@@ -91,6 +91,10 @@ const candidate = async (view: Page) => {
 try {
   const p = await instance.firstWindow();
   watch(p);
+  // Quitting with sessions running asks first: answer "quit".
+  await instance.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 0;
+  });
   const files = [join(dir, "package.json"), join(dir, "tsconfig.json")];
   // Answer the native dialogs: this folder, or the two attachments.
   const answer = (folder: string) =>
@@ -112,12 +116,9 @@ try {
   // Change the shown lane's folder from the header.
   const move = async (folder: string, title: string) => {
     await answer(folder);
-    await p.locator("header button").first().click();
-    await p
-      .locator("header button")
-      .first()
-      .filter({ hasText: title })
-      .waitFor();
+    await btn(p, "바꾸기").click();
+    await p.getByRole("button", { name: /폴더…$/ }).click();
+    await p.locator(".project .name", { hasText: title }).waitFor();
     await p.locator(".lane[data-current]", { hasText: title }).waitFor();
   };
   const composer = p.locator(".composer textarea");
@@ -128,14 +129,14 @@ try {
   };
   await answer(dir);
   await composer.fill("keep draft");
-  await btn(p, "＋ 첨부").click();
+  await btn(p, "파일 첨부").click();
   await chips.nth(1).waitFor();
   // The goal being written moves along when its lane changes project.
   await move(join(dir, "src"), "src");
   await holds("keep draft", 2);
   // Drafts stay apart otherwise: a new lane starts empty, and so does the
   // project the goal moved away from.
-  await btn(p, "＋ 병렬 작업").click();
+  await p.getByRole("button", { name: "새 병렬 작업" }).click();
   await p.locator(".lane[data-current]", { hasText: "src 2" }).waitFor();
   await holds("", 0);
   await move(dir, "molt-version-");
@@ -147,6 +148,7 @@ try {
   await select(p, "molt-version-");
   await holds("typed just now", 0);
   await select(p, "src");
+  await p.locator(".lane", { hasText: "molt-version-" }).hover();
   await p.getByRole("button", { name: /^molt-version-.* 닫기$/ }).click();
   await p.locator(".lane").nth(1).waitFor({ state: "detached" });
   await move(dir, "molt-version-");
@@ -158,9 +160,9 @@ try {
   const parallel = join(dir, "parallel");
   mkdirSync(parallel);
   // A parallel lane opens in the shown folder; choose its project after.
-  await btn(p, "＋ 병렬 작업").click();
+  await p.getByRole("button", { name: "새 병렬 작업" }).click();
   await p
-    .locator(".lane[data-current]", { hasText: /^● molt-version-\S+ 2 / })
+    .locator(".lane[data-current]", { hasText: /molt-version-\S+ 2/ })
     .waitFor();
   await move(parallel, "parallel");
   await composer.fill("other task");
@@ -181,7 +183,7 @@ try {
   await select(p, "molt-version-");
   assert.match(pid, /^\d+\n$/);
   await box(p).fill("continue test");
-  await btn(p, "＋").click();
+  await btn(p, "파일 첨부").click();
   await p.locator(".chips li").nth(1).waitFor();
   mutate(
     "src/main/index.ts",
@@ -196,7 +198,7 @@ try {
     const text = readFileSync(path, "utf8");
     writeFileSync(path, text.replaceAll("검증 결과 검토", "검증 결과 검토 v2"));
   }
-  mutate("src/renderer/App.tsx", "기억 보기", "기억 보기 v2");
+  mutate("src/renderer/components/Sidebar.tsx", "기억 보기", "기억 보기 v2");
   mutate(
     "src/preload/index.ts",
     "const api =",
@@ -207,11 +209,11 @@ try {
   await box(p).fill("trigger automatic check");
   await p.getByText(/즉시 전송/).click();
   await p
-    .locator(".work nav")
+    .locator(".goalbar")
     .getByText(/검증 결과 검토/)
     .waitFor();
   await box(p).fill("continue test");
-  await btn(p, "＋").click();
+  await btn(p, "파일 첨부").click();
   await p.locator(".chips li").nth(1).waitFor();
   const q = await opened(p, next);
   await q
@@ -228,7 +230,7 @@ try {
   assert.equal(await box(q).inputValue(), "other unsent draft");
   await q.getByText(/즉시 전송/).click();
   await q
-    .locator(".work nav")
+    .locator(".goalbar")
     .getByText(/검증 결과 검토 v2/)
     .waitFor();
   assert.equal(readFileSync(join(parallel, "pids"), "utf8"), secondPid);
@@ -240,7 +242,7 @@ try {
   await q.getByText(/즉시 전송/).click();
   await q.locator(".chips li").first().waitFor({ state: "detached" });
   await q
-    .locator(".work nav")
+    .locator(".goalbar")
     .getByText(/검증 결과 검토/)
     .waitFor();
   assert.equal(readFileSync(join(dir, "pids"), "utf8"), pid);
@@ -253,9 +255,9 @@ try {
   await p.getByText("이전 버전 복구").waitFor();
   assert.equal(await box(p).inputValue(), "");
   assert.equal(readFileSync(join(dir, "pids"), "utf8"), pid);
-  mutate("src/renderer/App.tsx", "기억 보기 v2", "기억 보기 v3");
+  mutate("src/renderer/components/Sidebar.tsx", "기억 보기 v2", "기억 보기 v3");
   await candidate(p);
-  mutate("src/renderer/App.tsx", "기억 보기 v3", "기억 보기 v4");
+  mutate("src/renderer/components/Sidebar.tsx", "기억 보기 v3", "기억 보기 v4");
   await btn(p, "적용 후 이어가기").click();
   await p.getByText(/작업 또는 코드가 변경/).waitFor();
   const r = await candidate(p);

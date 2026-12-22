@@ -23,10 +23,12 @@ vi.mock("electron", () => ({
       setWindowOpenHandler() {},
       on() {},
     };
+    on() {}
     once() {}
   },
   dialog: {},
   clipboard: {},
+  nativeTheme: {},
 }));
 vi.mock("node-pty", () => ({ spawn: fake.spawn }));
 vi.mock("../src/main/claude", async (original) => ({

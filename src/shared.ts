@@ -1,3 +1,6 @@
+// Consecutive unattended steps (Stop continuations, accepted suggestions,
+// error retries) allowed before Moltloop waits for a person again.
+export const LIMIT = 5;
 // slot 0 keeps the key of a folder's first lane as it always was.
 export function scopeKey(root: string, task: number, slot = 0) {
   return JSON.stringify(slot ? [root, task, slot] : [root, task]);
@@ -162,16 +165,49 @@ export const ATTACH_MARKER = " (Attached files, read each with your tools: ";
 // The goal as the person wrote it, without the attached-file suffix.
 export const stripAttached = (goal: string) => goal.split(ATTACH_MARKER)[0];
 
+// What a lane is doing, for its color and icon; status holds the wording.
+// ready: no goal yet. starting: Claude Code is opening. working: a turn, a
+// check or a scheduled retry is underway. attention: only the person can
+// unblock it. input: idle in an open session. done: the goal finished.
+// paused: the session closed before the goal finished.
+export type Mood =
+  | "ready"
+  | "starting"
+  | "working"
+  | "attention"
+  | "input"
+  | "done"
+  | "paused";
 // Data exchanged between main, preload and renderer.
 export type LaneSummary = {
   id: number;
   root: string;
   slot: number;
+  // The goal it runs, or the one being written; "" when there is neither.
+  goal: string;
   status: string;
+  mood: Mood;
   active: boolean;
-  attention: boolean;
   current: boolean;
 };
+// One recorded event of a project's memory.
+export type HistoryEntry = {
+  time: string;
+  task: number;
+  kind: string;
+  text: string;
+};
+// Terminal output belongs to one mount of the terminal view.
+export type Output = { epoch: number; text: string };
+// Commands of the application menu, handled by the window.
+export type MenuCommand =
+  | "new"
+  | "close"
+  | "memory"
+  | "sidebar"
+  | "folder"
+  | "prompt"
+  | `lane-${number}`;
 // A registered project folder. goals: most recent first.
 export type ProjectSummary = {
   id: string;
@@ -271,6 +307,7 @@ export type AppState = WindowDetails & {
   dashboard: boolean;
   home: boolean;
   status: string;
+  mood: Mood;
   reason: string;
   active: boolean;
   auto: boolean;
@@ -280,7 +317,6 @@ export type AppState = WindowDetails & {
   // How the current goal ended, or "" while work remains.
   finished: string;
   contract: Contract;
-  history: string;
   build: string;
   updatable: boolean;
   phase: string;

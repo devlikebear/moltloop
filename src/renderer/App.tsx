@@ -1,55 +1,85 @@
 import { createRoot } from "react-dom/client";
-import { useState, useEffect, useCallback } from "react";
-import "./style.css";
+import { useCallback, useEffect, useRef, useState } from "react";
+import "./styles/index.css";
 import {
   matchBuild,
-  stripAttached,
   type ActName,
   type AppState,
+  type MenuCommand,
 } from "../shared";
 import { useForm } from "./hooks/useForm";
+import { useGoal } from "./hooks/useGoal";
 import { Steps } from "./components/Steps";
-import { LaneBar } from "./components/LaneBar";
-import { UpdateBar } from "./components/UpdateBar";
-import { ProjectPicker, type Finding } from "./components/ProjectPicker";
-import { GoalSetup } from "./components/GoalSetup";
-import { TerminalWork } from "./components/TerminalWork";
-import { SideDrawer, type Tab } from "./components/SideDrawer";
+import { Sidebar } from "./components/Sidebar";
+import { Notices } from "./components/Notices";
+import { Compose } from "./components/Compose";
+import { GoalBar, Work } from "./components/Work";
+import { MemoryDrawer } from "./components/MemoryDrawer";
+import { LabDrawer } from "./components/LabDrawer";
+import type { Tab } from "./components/Drawer";
+import { Icon } from "./components/Icon";
 import { Dashboard } from "./components/Dashboard";
-import { list, name, tilde } from "./ui";
+import { reason } from "./ui";
 const { act: invoke, listen, pick, paste, pathOf } = window.loop;
+const SIDEBAR = "sidebar-hidden";
 function App() {
   const [s, set] = useState<AppState>();
+  // Outlives the workspace, which is replaced with every lane change.
+  const [tab, show] = useState<Tab>("");
+  const [narrow, hide] = useState(() => !!localStorage.getItem(SIDEBAR));
   useEffect(() => {
-    // A scope change arrives as a state carrying the terminal replay, often
-    // followed at once by a plain refresh. React may render only the later
-    // one, so the replay is kept for the same scope and epoch: the remounted
-    // terminal (a lane picked, an item opened from home) shows its output.
     const off = listen("state", (next) =>
-      set((prev) =>
-        !next.replay &&
-        prev?.replay &&
-        prev.scope === next.scope &&
-        prev.epoch === next.epoch
-          ? { ...next, replay: prev.replay }
+      // A later state of the same mount carries no replay: keep it for the
+      // terminal, which may not be mounted yet.
+      set((old) =>
+        old?.epoch === next.epoch && next.replay === undefined
+          ? { ...next, replay: old.replay }
           : next,
       ),
     );
     invoke("init");
     return off;
   }, []);
-  return s ? <Workspace key={s.scope + "-" + s.epoch} s={s} /> : null;
+  const toggle = useCallback(
+    () =>
+      hide((old) => {
+        if (old) localStorage.removeItem(SIDEBAR);
+        else localStorage.setItem(SIDEBAR, "1");
+        return !old;
+      }),
+    [],
+  );
+  return s ? (
+    <Workspace
+      key={s.scope + "-" + s.epoch}
+      s={s}
+      tab={tab}
+      show={show}
+      narrow={narrow}
+      toggle={toggle}
+    />
+  ) : null;
 }
-function Workspace({ s }: { s: AppState }) {
+function Workspace({
+  s,
+  tab,
+  show,
+  narrow,
+  toggle,
+}: {
+  s: AppState;
+  tab: Tab;
+  show: (tab: Tab) => void;
+  narrow: boolean;
+  toggle: () => void;
+}) {
   const [problem, report] = useState("");
-  const [pending, lock] = useState(false);
-  const [thinking, think] = useState(false);
-  const [tab, show] = useState<Tab>("");
-  const [finding, find] = useState<Finding>();
   const enabled =
     matchBuild(s.build, window.loop.build, __BUILD_ID__) &&
     [pick, paste, pathOf].every((fn) => typeof fn === "function");
   const f = useForm(s, report, enabled);
+  const g = useGoal({ s, f, enabled, report });
+  const prompt = useRef<HTMLInputElement>(null);
   const act = (
     name: ActName,
     text?: string,
@@ -58,199 +88,144 @@ function Workspace({ s }: { s: AppState }) {
   ) => {
     // Main takes drafts only for the lane it shows, and an action may change
     // the lane, its folder or the window: save what was typed before it runs.
-    f.draft.flush();
+    f.flush();
     return invoke(name, text, files, s.scope, extra).catch((e) => {
-      report(String(e));
+      report(reason(e));
       return false;
     });
   };
-  const closeDrawer = useCallback(() => show(""), []);
-  const agreed = list(f.criteria).length > 0,
-    ready = !!f.chat.at(-1)?.ready;
-  const step = s.active
-    ? 4
-    : !s.chosen
-      ? 0
-      : thinking || (f.chat.length > 0 && !ready)
-        ? 2
-        : agreed || ready
-          ? 3
-          : 1;
-  // While a found project waits for consent, confirming it is the one
-  // primary action.
-  const confirming =
-    step <= 1 && (finding?.phase === "confirm" || finding?.phase === "new");
-  // Exactly one primary action per stage.
-  const lead = confirming
-    ? "project"
-    : step === 0
-      ? "folder"
-      : step === 2
-        ? "answer"
-        : step === 3
-          ? "start"
-          : s.goal && !s.finished && !f.goal.trim()
-            ? "resume"
-            : "refine";
-  const tone = (key: string) => (lead === key ? "primary" : "quiet");
-  useEffect(() => () => window.loop.refineCancel?.(), []);
+  const close = useCallback(() => show(""), [show]);
   useEffect(() => {
     act("ready", enabled ? __BUILD_ID__ : "invalid");
   }, [s.preview]);
-  const start = async (mode: "start" | "resume") => {
-    if (pending) return;
-    lock(true);
-    // Save what was typed before the goal leaves the composer.
-    f.draft.flush();
-    const ok = await invoke(
-      mode,
-      f.goal,
-      mode === "start" ? f.goalFiles.list : [],
-      s.scope,
-      mode === "start"
-        ? {
-            criteria: list(f.criteria),
-            checks: list(f.checks),
-            allow: list(f.allow),
-            finish: f.finish,
-            consent: f.consent,
-          }
-        : undefined,
-    ).catch((e) => {
-      report(String(e));
-      return false;
-    });
-    lock(false);
-    if (ok && mode === "start") f.clearGoal();
+  // The menu listener is registered once; it runs the latest commands.
+  const command = useRef<(name: MenuCommand) => void>(undefined);
+  command.current = (name) => {
+    if (name === "new") act("lane-new");
+    else if (name === "memory") show(tab === "memory" ? "" : "memory");
+    else if (name === "sidebar") toggle();
+    else if (name === "folder") act("folder");
+    else if (name === "prompt")
+      (
+        prompt.current ??
+        document.querySelector<HTMLElement>(".composer textarea")
+      )?.focus();
+    else if (name === "close") {
+      const lane = s.lanes.find((l) => l.current)!;
+      if (tab) close();
+      else if (s.lanes.length > 1) act("lane-close", String(lane.id));
+      else window.close();
+    } else {
+      const lane = s.lanes[Number(name.slice("lane-".length)) - 1];
+      if (lane && !lane.current) act("lane", String(lane.id));
+    }
   };
-  const toggle = (name: Tab) => show(tab === name ? "" : name);
+  useEffect(() => listen("menu", (name) => command.current?.(name)), []);
+  const ready = !!f.chat.at(-1)?.ready;
+  const step = !s.chosen
+    ? 0
+    : g.thinking || (f.chat.length > 0 && !ready)
+      ? 2
+      : g.agreed || ready
+        ? 3
+        : 1;
+  // Hiding the sidebar must not hide that another lane, or a new version,
+  // waits for the person.
+  const waiting =
+    s.phase === "preview" ||
+    s.lanes.some((l) => !l.current && l.mood === "attention");
   return (
-    <main>
-      <header>
-        <h2>
-          <i>∞</i> Moltloop
-        </h2>
-        {/* Home is one click away from any screen; going there only changes
-            what is shown, so sessions, terminal output and drafts stay. */}
-        <button
-          className="home"
-          aria-pressed={s.dashboard}
-          title="모든 프로젝트의 작업을 봅니다"
-          onClick={() => act(s.dashboard ? "work" : "home")}
-        >
-          {s.dashboard ? "작업 화면으로　→" : "⌂ 홈"}
-        </button>
-        <button
-          hidden={s.dashboard}
-          disabled={s.active || s.busy}
-          title={s.chosen ? s.root : "프로젝트 폴더를 선택하세요"}
-          onClick={() => act("folder")}
-        >
-          ▱　{s.chosen ? name(s.root) : "폴더 선택"}　⌄
-        </button>
-        <span className="spacer" />
-        {s.home && !s.dashboard && (
-          <button onClick={() => toggle("demo")}>
-            정책 실험 {s.diff ? "●" : ""}
-          </button>
-        )}
-        <button hidden={s.dashboard} onClick={() => toggle("memory")}>
-          기억 보기
-        </button>
-      </header>
-      {!s.dashboard && <LaneBar s={s} act={act} />}
-      <UpdateBar
-        s={s}
-        act={act}
-        enabled={enabled}
-        problem={problem}
-        report={report}
-      />
-      {s.dashboard && <Dashboard s={s} act={act} report={report} />}
-      {/* The work screen stays mounted while home is shown. */}
-      <Steps step={step} hidden={s.dashboard} />
-      {!s.active && (
-        <section data-step={step} hidden={s.dashboard}>
-          <small>
-            ●　CLAUDE CODE　 /　 {s.installed ? "연결 준비됨" : "설치 필요"}
-          </small>
-          <h1>
-            {!s.chosen
-              ? "어느 프로젝트에서 작업할까요?"
-              : !s.goal
-                ? "어떤 목표를 달성할까요?"
-                : s.finished
-                  ? "이전 작업을 마쳤습니다 · 다음 목표를 정할까요?"
-                  : "이전 작업을 이어갈까요?"}
-          </h1>
-          <ProjectPicker
-            s={s}
-            act={act}
-            goal={f.goal}
-            finding={finding}
-            find={find}
-            tone={tone}
-            enabled={enabled}
-            locked={pending || thinking || s.busy || s.preview}
-            pending={pending}
-            lock={lock}
-            report={report}
-          />
-          {s.chosen && s.goal && (
-            <article data-finished={s.finished ? "" : undefined}>
-              {s.finished && <em className="done">✓ {s.finished}</em>}
-              <b>{stripAttached(s.goal)}</b>
-              <button
-                className={lead === "resume" ? "primary" : undefined}
-                disabled={s.busy || !s.chosen}
-                onClick={() => start("resume")}
-              >
-                이어서 실행　→
-              </button>
-            </article>
-          )}
-          {s.chosen && (
-            <GoalSetup
-              s={s}
-              f={f}
-              act={act}
-              enabled={enabled}
-              pending={pending}
-              thinking={thinking}
-              think={think}
-              report={report}
-              tone={tone}
-              start={start}
-            />
-          )}
-          <p>
-            {s.chosen
-              ? tilde(s.user, s.root) +
-                "에서 Claude Code를 실행합니다. 프로젝트의 최근 기억을 함께 전달합니다."
-              : "고른 폴더에서 Claude Code가 실제 권한으로 실행됩니다. 처음 여는 폴더는 신뢰 여부를 직접 선택합니다."}
-          </p>
-        </section>
-      )}
-      <TerminalWork
-        hidden={s.dashboard}
-        s={s}
-        f={f}
-        act={act}
-        enabled={enabled}
-        pending={pending}
-        lock={lock}
-      />
-      {tab && (
-        <SideDrawer
+    <div className="app" data-narrow={narrow || undefined}>
+      {!narrow && (
+        <Sidebar
           s={s}
-          tab={tab}
-          close={closeDrawer}
           act={act}
-          note={f.note}
-          save={f.save}
+          writing={f.goal}
+          tab={tab}
+          open={show}
+          hide={toggle}
         />
       )}
-    </main>
+      <main>
+        <header className="bar drag">
+          {narrow && (
+            <button
+              className="bare"
+              aria-label="사이드바 보기"
+              title="사이드바 보기 ⌘B"
+              onClick={toggle}
+            >
+              <Icon name="sidebar" />
+              {waiting && <i aria-label="확인이 필요한 작업 있음" />}
+            </button>
+          )}
+          {/* Home is one click away from any screen. Going there only changes
+              what is shown: sessions, terminal output and drafts stay. */}
+          <button
+            className="small quiet home-switch"
+            aria-pressed={s.dashboard}
+            title="모든 프로젝트의 작업을 봅니다"
+            onClick={() => act(s.dashboard ? "work" : "home")}
+          >
+            {s.dashboard ? (
+              <>작업 화면으로 →</>
+            ) : (
+              <>
+                <Icon name="home" /> 홈
+              </>
+            )}
+          </button>
+          {s.dashboard ? (
+            <h1 className="where">홈</h1>
+          ) : s.active ? (
+            <GoalBar s={s} act={act} />
+          ) : (
+            <Steps step={step} />
+          )}
+        </header>
+        <Notices
+          s={s}
+          act={act}
+          enabled={enabled}
+          problem={problem}
+          dismiss={() => report("")}
+        />
+        {s.dashboard && <Dashboard s={s} act={act} report={report} />}
+        {/* The work screen stays mounted behind home. */}
+        {s.active ? (
+          <Work
+            hidden={s.dashboard}
+            s={s}
+            f={f}
+            g={g}
+            act={act}
+            enabled={enabled}
+            prompt={prompt}
+          />
+        ) : (
+          <Compose
+            hidden={s.dashboard}
+            s={s}
+            f={f}
+            g={g}
+            act={act}
+            step={step}
+            enabled={enabled}
+            report={report}
+          />
+        )}
+      </main>
+      {tab === "memory" && (
+        <MemoryDrawer
+          s={s}
+          act={act}
+          close={close}
+          note={f.note}
+          write={(note) => f.patch({ note })}
+        />
+      )}
+      {tab === "lab" && <LabDrawer s={s} act={act} close={close} />}
+    </div>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

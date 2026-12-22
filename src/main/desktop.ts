@@ -1,13 +1,13 @@
-import { BrowserWindow, dialog, clipboard } from "electron";
+import { BrowserWindow, dialog, nativeTheme } from "electron";
 import { join, resolve } from "node:path";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { background, keepOff } from "./background";
-import { binary, MISSING } from "./claude";
+import { binary } from "./claude";
 import { Promotion } from "./promote";
 import { PolicyLab } from "./demo";
+import { actions, UNLOCKED, UPDATES } from "./actions";
 import { compose, files, saveImage } from "./attach";
 import { refine, turns } from "./refine";
-import { external, prepare } from "./finish";
 import { Projects, apply, choice, claudeAsk, suggest } from "./projects";
 import {
   assertScope,
@@ -21,11 +21,14 @@ export const build = __BUILD_ID__;
 export function open(host: Host, store: string) {
   const win = new BrowserWindow({
     show: false,
-    width: 1100,
+    width: 1240,
     height: 840,
     minWidth: 840,
     minHeight: 670,
-    backgroundColor: "#f6f7f4",
+    // The window's own bar carries the traffic lights; see .drag in the CSS.
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 18, y: 18 },
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#121a16" : "#f4f6f2",
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
       sandbox: true,
@@ -38,6 +41,20 @@ export function open(host: Host, store: string) {
   const refresh = () => host.refresh();
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
+  // Closing the window, or quitting, ends every running session.
+  win.on("close", (e) => {
+    if (!host.owns(win) || !host.running()) return;
+    const answer = dialog.showMessageBoxSync(win, {
+      type: "warning",
+      message: "실행 중인 작업이 있습니다",
+      detail:
+        "지금 닫으면 실행 중인 Claude Code 세션이 모두 종료됩니다. 기록은 남아 다음에 이어서 실행할 수 있습니다.",
+      buttons: ["모두 종료하고 닫기", "취소"],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (answer === 1) e.preventDefault();
+  });
   const policy = new Promotion(resolve("src/policy/retry.ts"), store);
   // The policy file exists only in the app's own source checkout; a packaged
   // app runs the policy it was built with.
@@ -150,13 +167,6 @@ export function open(host: Host, store: string) {
     },
   );
   ipc.on("project-cancel", () => matching?.abort());
-  // Home dashboard: the work of every known folder, read on request, and
-  // one finished task's record, read without restarting it.
-  ipc.handle("dashboard", (_, action: string, payload: unknown) => {
-    if (action === "list") return host.board();
-    if (action === "record") return host.record(payload);
-    throw Error("알 수 없는 홈 요청입니다");
-  });
   ipc.on("input", (_, s, key) => {
     if (host.owns(win) && key === host.scope()) {
       host.session.typed(s);
@@ -166,70 +176,56 @@ export function open(host: Host, store: string) {
   ipc.on("resize", (_, x, y, key) => {
     if (host.owns(win) && key === host.scope()) host.session.pty?.resize(x, y);
   });
-  // Start a new goal or resume the current one in the shown lane. The lane
-  // is read at call time: opening an item from the home dashboard changes it.
-  async function begin(
-    name: "start" | "resume",
+  // Home dashboard: the work of every chosen folder, read on request, and
+  // one finished task's record, read without restarting it.
+  ipc.handle("dashboard", (_, action: string, payload: unknown) => {
+    if (action === "list") return host.board();
+    if (action === "record") return host.record(payload);
+    throw Error("알 수 없는 홈 요청입니다");
+  });
+  // The project's recorded events, read only while its drawer is open.
+  ipc.handle("history", (_, key: string) => {
+    assertScope(key, host.scope());
+    return host.session.memory.timeline();
+  });
+  const handlers = actions({
+    host,
+    win,
+    lab,
+    rules,
+    remember,
+    busy: isBusy,
+    starting(on) {
+      starting = on;
+      if (on) refresh();
+    },
+  });
+  async function act(
+    name: ActName,
     raw: string,
-    text: string,
-    extra: unknown,
+    paths?: string[],
+    key?: string,
+    extra?: unknown,
   ) {
-    const { session, root } = host;
-    if (session.pty || isBusy()) throw Error("실행 중입니다");
-    if (!host.chosen()) throw Error("프로젝트 폴더를 먼저 선택하세요");
-    starting = true;
-    refresh();
-    try {
-      // No goal starts without agreed completion conditions.
-      const agreed = contract(extra);
-      const fresh = name === "start" && !!text.trim();
-      if (fresh && !agreed.criteria.length)
-        throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
-      // Pushing, merging and releasing change the remote: the
-      // person ticks consent for exactly this policy.
-      if (
-        fresh &&
-        external(agreed.finish) &&
-        (extra as { consent?: unknown } | undefined)?.consent !== agreed.finish
-      )
-        throw Error(
-          "원격 저장소를 바꾸는 마무리 정책은 자동 실행 승인을 체크해야 시작합니다",
-        );
-      // Everything that can fail before Claude starts runs first, so
-      // a failed start keeps the previous goal and the composer.
-      await session.loadPolicy(rules());
-      // A goal with a wrap-up policy gets its own branch and
-      // worktree; the project's checkout is left alone.
-      const workspace =
-        fresh && agreed.finish
-          ? await prepare(
-              root,
-              session.memory.task + 1,
-              text.trim(),
-              agreed.finish,
-            )
-          : undefined;
-      if (fresh) {
-        session.memory.start(text.trim(), agreed, workspace);
-        host.choose(root);
-        remember(root, raw);
-      }
-      const where = session.policy()?.ws;
-      if (where && !existsSync(where.path))
-        throw Error(
-          session.memory.finished
-            ? "마무리 정책으로 끝나 작업 폴더를 정리한 목표입니다. 새 목표를 시작하세요"
-            : "목표의 작업 폴더(워크트리)가 없습니다 · " + where.path,
-        );
-      // Never end without a session or a reason on screen.
-      if (!session.memory.goal)
-        throw Error("이어서 실행할 목표가 없습니다. 새 목표를 시작하세요");
-      if (!binary) throw Error(MISSING);
-      host.resetTerminal();
-      await session.open(where?.path ?? root, name === "resume");
-    } finally {
-      starting = false;
+    // A window (re)mounts after every scope change and reports init and
+    // ready: those keep the last error on screen.
+    if (name === "init") return host.init(win);
+    if (name === "ready") return host.ready(win, raw);
+    error = "";
+    const previewing = host.isPreview(win) && UPDATES.has(name);
+    if (!previewing && !host.owns(win))
+      throw Error("미리보기에서는 실행할 수 없습니다");
+    assertScope(key, host.scope());
+    if (UPDATES.has(name)) {
+      if (previewing && name !== "activate" && name !== "reject")
+        throw Error("미리보기에서는 실행할 수 없습니다");
+      if (!previewing && lab.pending)
+        throw Error("정책 실험을 먼저 마무리하세요");
+      return host.update(name);
     }
+    if (host.locked() && !UNLOCKED.has(name))
+      throw Error("버전 검증을 먼저 마무리하세요");
+    await handlers[name]?.({ raw, text: compose(raw, files(paths)), extra });
   }
   ipc.handle(
     "act",
@@ -242,162 +238,11 @@ export function open(host: Host, store: string) {
       extra?: unknown,
     ) => {
       try {
-        // A window (re)mounts after every scope change and reports init and
-        // ready: those keep the last error on screen.
-        if (name === "init") {
-          host.init(win);
-          return true;
-        }
-        if (name === "ready") {
-          host.ready(win, raw);
-          return true;
-        }
-        error = "";
-        if (host.isPreview(win) && ["activate", "reject"].includes(name)) {
-          assertScope(key, host.scope());
-          await host.update(name);
-          return true;
-        }
-        if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
-        const { session, root } = host;
-        assertScope(key, host.scope());
-        if (
-          [
-            "watch",
-            "check",
-            "activate",
-            "reject",
-            "rollback",
-            "confirm",
-            "cancel",
-          ].includes(name)
-        ) {
-          if (lab.pending) throw Error("정책 실험을 먼저 마무리하세요");
-          await host.update(name);
-          return true;
-        }
-        if (
-          host.locked() &&
-          ![
-            "lane",
-            "stop",
-            "copy",
-            "clear",
-            "send",
-            "now",
-            "toggle",
-            "suggest",
-            "home",
-            "work",
-          ].includes(name)
-        )
-          throw Error("버전 검증을 먼저 마무리하세요");
-        const text = compose(raw, files(paths));
-        switch (name) {
-          case "lane":
-            if (isBusy() || session.sending) throw Error("입력 처리 중입니다");
-            host.pick(Number(raw));
-            break;
-          case "lane-close":
-            host.close(Number(raw));
-            break;
-          case "lane-new":
-            // A parallel goal starts the way a new goal does: write it and
-            // refine it first, then settle its folder before starting. The
-            // new lane opens in the shown lane's folder, or the last chosen
-            // one; a shown lane with no folder yet is itself a fresh start.
-            if (!isBusy()) {
-              const path = host.chosen() ? root : host.recent()[0];
-              if (path) host.spawn(path);
-            }
-            break;
-          case "folder":
-            if (!session.pty && !isBusy()) {
-              // A recent project opens directly; otherwise ask for a folder.
-              if (raw && !host.recent().includes(raw))
-                throw Error("최근 프로젝트 목록에 없는 폴더입니다");
-              const path =
-                raw ||
-                dialog.showOpenDialogSync(win, {
-                  title: "프로젝트 폴더 선택",
-                  buttonLabel: "이 폴더에서 작업",
-                  defaultPath: host.chosen() ? root : undefined,
-                  properties: ["openDirectory", "createDirectory"],
-                })?.[0];
-              if (path) {
-                const real = realpathSync(path);
-                host.select(real);
-                remember(real);
-              }
-            }
-            break;
-          case "start":
-          case "resume":
-            await begin(name, raw, text, extra);
-            break;
-          case "home":
-            host.home();
-            break;
-          case "work":
-            host.work();
-            break;
-          case "open":
-            // Like picking a lane; resume then runs the opened folder/slot's
-            // current goal exactly as its own 이어서 실행 button would.
-            if (isBusy() || session.sending) throw Error("입력 처리 중입니다");
-            host.open(extra);
-            if ((extra as { resume?: unknown } | undefined)?.resume === true)
-              await begin("resume", "", "", undefined);
-            break;
-          case "create":
-            if (isBusy()) throw Error("입력 처리 중입니다");
-            host.create();
-            break;
-          case "forget":
-            host.forget(raw);
-            break;
-          case "note":
-            if (text.trim()) session.memory.record("decision", text);
-            break;
-          case "copy":
-            clipboard.writeText(session.memory.handoff());
-            break;
-          case "stop":
-            session.auto = false;
-            session.halt();
-            session.pty?.kill();
-            lab.abort();
-            break;
-          case "toggle":
-            if (!session.auto) {
-              await session.send(
-                "Continue the current goal and verify remaining work.",
-                false,
-              );
-              session.count = 0;
-            } else session.cancel();
-            session.auto = !session.auto;
-            break;
-          case "suggest":
-            session.suggest = !session.suggest;
-            if (!session.suggest) session.cancel();
-            break;
-          case "now":
-          case "send":
-            await session.send(text, name === "now");
-            break;
-          case "score":
-          case "fix":
-          case "apply":
-          case "discard":
-          case "undo":
-            if (root === realpathSync(process.cwd())) await lab.run(name);
-            break;
-        }
-
+        await act(name, raw, paths, key, extra);
         return true;
       } catch (e) {
-        error = String(e);
+        // The message alone: this is shown to the person.
+        error = e instanceof Error ? e.message : String(e);
         return false;
       } finally {
         refresh();
