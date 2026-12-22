@@ -1,35 +1,31 @@
 import { useEffect, useRef } from "react";
 import type { Form } from "../hooks/useForm";
+import type { Goal } from "../hooks/useGoal";
+import { enter } from "../ui";
 // The goal refinement conversation with Claude.
-export function RefineChat({
-  f,
-  thinking,
-  refinable,
-  tone,
-  ask,
-}: {
-  f: Form;
-  thinking: boolean;
-  refinable: boolean;
-  tone: (key: string) => string;
-  ask: (text: string) => void;
-}) {
+export function RefineChat({ f, g, lead }: { f: Form; g: Goal; lead: boolean }) {
   const { chat, answer } = f;
+  const { thinking } = g;
   const log = useRef<HTMLOListElement>(null);
+  const reply = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    log.current?.lastElementChild?.scrollIntoView({ block: "nearest" });
+    const box = log.current!;
+    const last = box.lastElementChild as HTMLElement | null;
+    // Show the newest message from its first line.
+    if (last) box.scrollTop = last.offsetTop - box.offsetTop - 12;
+    // The next thing to do is to answer.
+    if (!thinking && chat.at(-1)?.role === "ai") reply.current?.focus();
   }, [chat.length, thinking]);
   return (
-    <div className="refine" aria-label="목표 구체화 대화">
-      <ol ref={log}>
+    <div className="refine" role="group" aria-label="목표 구체화 대화">
+      <ol ref={log} aria-live="polite">
         {chat.map((t, i) => (
           <li key={i} data-role={t.role}>
             <small>{t.role === "user" ? "나" : "Claude"}</small>
             {t.text}
             {t.ready && i === chat.length - 1 && (
               <em>
-                목표와 조건이 준비됐습니다 · 위의 목표, 완료 조건, 검증 명령,
-                사전 허용 명령을 확인하고 새 목표 시작을 누르세요
+                목표와 조건이 준비됐습니다 · 내용을 확인하고 목표를 시작하세요
               </em>
             )}
           </li>
@@ -37,9 +33,9 @@ export function RefineChat({
         {thinking && (
           <li data-role="ai" className="thinking">
             <small>Claude</small>
-            프로젝트를 살펴보며 목표를 다듬는 중…
+            <span>프로젝트를 살펴보며 목표를 다듬는 중</span>
             <button
-              className="quiet"
+              className="link"
               onClick={() => window.loop.refineCancel()}
             >
               취소
@@ -48,37 +44,36 @@ export function RefineChat({
         )}
       </ol>
       <footer>
-        <input
+        <textarea
+          ref={reply}
           aria-label="구체화 답변"
-          placeholder="답변하거나 바꿀 점을 적으세요 · Enter 전송"
+          placeholder="답변하거나 바꿀 점을 적으세요"
           readOnly={thinking}
           value={answer}
-          onChange={(e) => f.setAnswer(e.target.value)}
+          onChange={(e) => f.patch({ answer: e.target.value })}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              ask(answer);
-            }
+            if (!enter(e)) return;
+            e.preventDefault();
+            g.ask(answer);
           }}
         />
-        <button
-          className={tone("answer")}
-          disabled={!refinable || thinking || !answer.trim()}
-          onClick={() => ask(answer)}
-        >
-          답변 보내기
-        </button>
-        <button
-          className="quiet"
-          disabled={thinking}
-          title="대화를 지웁니다. 입력창의 목표는 그대로 둡니다"
-          onClick={() => {
-            f.setChat([]);
-            f.setAnswer("");
-          }}
-        >
-          대화 지우기
-        </button>
+        <div>
+          <button
+            className="quiet small"
+            disabled={thinking}
+            title="대화를 지웁니다. 목표와 조건은 그대로 둡니다"
+            onClick={() => f.patch({ chat: [], answer: "" })}
+          >
+            대화 지우기
+          </button>
+          <button
+            className={lead ? "primary small" : "small"}
+            disabled={!g.refinable || thinking || !answer.trim()}
+            onClick={() => g.ask(answer)}
+          >
+            답변 보내기 <kbd>↵</kbd>
+          </button>
+        </div>
       </footer>
     </div>
   );

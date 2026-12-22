@@ -1,4 +1,4 @@
-import type { ActName } from "../shared";
+import type { ActName, Mood } from "../shared";
 export type Act = (
   name: ActName,
   text?: string,
@@ -8,11 +8,11 @@ export const name = (p: string) => p.split("/").pop() || p;
 // ipcRenderer.invoke wraps main-process errors; keep only the message.
 export const reason = (e: unknown) =>
   String(e).replace(
-    /^Error: Error invoking remote method '[^']+': (Error: )?/,
+    /^(Error: )?(Error invoking remote method '[^']+': )?(Error: )?/,
     "",
   );
 export const image = (p: string) => /\.(png|jpe?g|gif|webp|heic|svg)$/i.test(p);
-export const list = (text: string) =>
+export const lines = (text: string) =>
   text
     .split("\n")
     .map((x) => x.trim())
@@ -22,3 +22,15 @@ export const tilde = (user: string | undefined, p: string) =>
   user && (p === user || p.startsWith(user + "/"))
     ? "~" + p.slice(user.length)
     : p;
+// Enter that sends, not one that picks a composed syllable or breaks a line.
+export const enter = (e: React.KeyboardEvent) =>
+  e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing;
+export const MOODS: Record<Mood, string> = {
+  ready: "새 목표",
+  starting: "시작 중",
+  working: "작업 중",
+  attention: "확인 필요",
+  input: "입력 대기",
+  done: "완료",
+  paused: "멈춤",
+};

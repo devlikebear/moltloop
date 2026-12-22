@@ -1,0 +1,29 @@
+/* Moss and shed skin: green grounds that step from the sidebar up to the
+   sheet being worked on, one accent for the next action, amber only when
+   the person is needed. */
+:root {
+  color-scheme: light dark;
+  --side: light-dark(#e6ece5, #0d1411);
+  --ground: light-dark(#f4f6f2, #121a16);
+  --sheet: light-dark(#ffffff, #1a2520);
+  --well: light-dark(#f1f5f0, #141d19);
+  --raise: light-dark(#e7ede7, #25332c);
+  --hover: light-dark(#19362e12, #cfe8da14);
+  --line: light-dark(#d5ded5, #2b3a33);
+  --ink: light-dark(#16261f, #e4eee8);
+  --ink-2: light-dark(#445a50, #a8bab0);
+  --ink-3: light-dark(#546960, #8da197);
+  --accent: light-dark(#12694f, #62cda1);
+  --accent-over: light-dark(#0e5942, #7bdab3);
+  --on-accent: light-dark(#ffffff, #06231a);
+  --accent-soft: light-dark(#dbeae1, #1c3a2e);
+  --ask: light-dark(#9a4a0b, #f2ab6a);
+  --ask-soft: light-dark(#fbead8, #38271a);
+  --bad: light-dark(#9c2c16, #f5937e);
+  --bad-soft: light-dark(#fde8e1, #3a1f1a);
+  --screen: #14201b;
+  --shadow: 0 12px 40px light-dark(#10352724, #00000080);
+  --mono: Menlo, ui-monospace, monospace;
+  --radius: 10px;
+  --bar: 52px;
+}

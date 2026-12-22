@@ -1,4 +1,5 @@
 import { useState, type DragEvent, type ClipboardEvent } from "react";
+import { reason } from "../ui";
 const { pick, paste, pathOf } = window.loop;
 // Multiple attachments for one input: native picker, drag and drop, and
 // clipboard paste (pasted images are saved by the main process).
@@ -13,7 +14,7 @@ export function useFiles(
       if (!enabled) throw Error("첨부 연결을 확인하세요");
       await job();
     } catch (e) {
-      report(String(e));
+      report(reason(e));
     }
   };
   const [over, hover] = useState(false);
@@ -40,7 +41,11 @@ export function useFiles(
           hover(true);
         }
       },
-      onDragLeave: () => hover(false),
+      onDragLeave: (e: DragEvent) => {
+        // Moving over a child of the zone also leaves the element under it.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          hover(false);
+      },
       onDrop: (e: DragEvent) => {
         e.preventDefault();
         hover(false);
