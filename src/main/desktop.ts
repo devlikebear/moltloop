@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog, clipboard } from "electron";
 import { join, resolve } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
+import { background, keepOff } from "./background";
 import { binary, MISSING } from "./claude";
 import { Promotion } from "./promote";
 import { PolicyLab } from "./demo";
@@ -32,6 +33,7 @@ export function open(host: Host, store: string) {
       nodeIntegration: false,
     },
   });
+  if (background()) keepOff(win);
   const ipc = win.webContents.ipc;
   const refresh = () => host.refresh();
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
