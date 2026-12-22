@@ -15,12 +15,26 @@ import { ProjectPicker, type Finding } from "./components/ProjectPicker";
 import { GoalSetup } from "./components/GoalSetup";
 import { TerminalWork } from "./components/TerminalWork";
 import { SideDrawer, type Tab } from "./components/SideDrawer";
+import { Dashboard } from "./components/Dashboard";
 import { list, name, tilde } from "./ui";
 const { act: invoke, listen, pick, paste, pathOf } = window.loop;
 function App() {
   const [s, set] = useState<AppState>();
   useEffect(() => {
-    const off = listen("state", set);
+    // A scope change arrives as a state carrying the terminal replay, often
+    // followed at once by a plain refresh. React may render only the later
+    // one, so the replay is kept for the same scope and epoch: the remounted
+    // terminal (a lane picked, an item opened from home) shows its output.
+    const off = listen("state", (next) =>
+      set((prev) =>
+        !next.replay &&
+        prev?.replay &&
+        prev.scope === next.scope &&
+        prev.epoch === next.epoch
+          ? { ...next, replay: prev.replay }
+          : next,
+      ),
+    );
     invoke("init");
     return off;
   }, []);
@@ -36,11 +50,16 @@ function Workspace({ s }: { s: AppState }) {
     matchBuild(s.build, window.loop.build, __BUILD_ID__) &&
     [pick, paste, pathOf].every((fn) => typeof fn === "function");
   const f = useForm(s, report, enabled);
-  const act = (name: ActName, text?: string, files?: string[]) => {
+  const act = (
+    name: ActName,
+    text?: string,
+    files?: string[],
+    extra?: unknown,
+  ) => {
     // Main takes drafts only for the lane it shows, and an action may change
     // the lane, its folder or the window: save what was typed before it runs.
     f.draft.flush();
-    return invoke(name, text, files, s.scope).catch((e) => {
+    return invoke(name, text, files, s.scope, extra).catch((e) => {
       report(String(e));
       return false;
     });
@@ -111,7 +130,18 @@ function Workspace({ s }: { s: AppState }) {
         <h2>
           <i>∞</i> Moltloop
         </h2>
+        {/* Home is one click away from any screen; going there only changes
+            what is shown, so sessions, terminal output and drafts stay. */}
         <button
+          className="home"
+          aria-pressed={s.dashboard}
+          title="모든 프로젝트의 작업을 봅니다"
+          onClick={() => act(s.dashboard ? "work" : "home")}
+        >
+          {s.dashboard ? "작업 화면으로　→" : "⌂ 홈"}
+        </button>
+        <button
+          hidden={s.dashboard}
           disabled={s.active || s.busy}
           title={s.chosen ? s.root : "프로젝트 폴더를 선택하세요"}
           onClick={() => act("folder")}
@@ -119,14 +149,16 @@ function Workspace({ s }: { s: AppState }) {
           ▱　{s.chosen ? name(s.root) : "폴더 선택"}　⌄
         </button>
         <span className="spacer" />
-        {s.home && (
+        {s.home && !s.dashboard && (
           <button onClick={() => toggle("demo")}>
             정책 실험 {s.diff ? "●" : ""}
           </button>
         )}
-        <button onClick={() => toggle("memory")}>기억 보기</button>
+        <button hidden={s.dashboard} onClick={() => toggle("memory")}>
+          기억 보기
+        </button>
       </header>
-      <LaneBar s={s} act={act} />
+      {!s.dashboard && <LaneBar s={s} act={act} />}
       <UpdateBar
         s={s}
         act={act}
@@ -134,9 +166,11 @@ function Workspace({ s }: { s: AppState }) {
         problem={problem}
         report={report}
       />
-      <Steps step={step} />
+      {s.dashboard && <Dashboard s={s} act={act} report={report} />}
+      {/* The work screen stays mounted while home is shown. */}
+      <Steps step={step} hidden={s.dashboard} />
       {!s.active && (
-        <section data-step={step}>
+        <section data-step={step} hidden={s.dashboard}>
           <small>
             ●　CLAUDE CODE　 /　 {s.installed ? "연결 준비됨" : "설치 필요"}
           </small>
@@ -198,6 +232,7 @@ function Workspace({ s }: { s: AppState }) {
         </section>
       )}
       <TerminalWork
+        hidden={s.dashboard}
         s={s}
         f={f}
         act={act}

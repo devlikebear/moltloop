@@ -23,7 +23,9 @@ export function TerminalWork({
   enabled,
   pending,
   lock,
+  hidden,
 }: {
+  hidden?: boolean;
   s: AppState;
   f: Form;
   act: Act;
@@ -69,13 +71,13 @@ export function TerminalWork({
     };
   }, []);
   useEffect(() => {
-    if (s?.active) {
+    if (s?.active && !hidden) {
       fit.current?.fit();
       const t = term.current!;
       resize(t.cols, t.rows, s.scope);
       t.focus();
     }
-  }, [s?.active]);
+  }, [s?.active, hidden]);
   async function send(now: boolean) {
     if (pending) return;
     if (message.trim() || promptFiles.list.length) {
@@ -88,7 +90,7 @@ export function TerminalWork({
     }
   }
   return (
-    <div className="work" hidden={!s?.active}>
+    <div className="work" hidden={!s?.active || hidden}>
       <article>
         <strong>{s && stripAttached(s.goal)}</strong>
         {!!(

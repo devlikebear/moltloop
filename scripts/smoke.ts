@@ -7,6 +7,7 @@ import {
   cpSync,
   existsSync,
   realpathSync,
+  rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
@@ -70,6 +71,14 @@ require('node:fs').writeFileSync('context.txt',context)
 run('UserPromptSubmit',{prompt:'smoke goal'})
 if(run('Stop',{last_assistant_message:'partial'}).decision!=='block')throw Error('no continuation')
 process.stdin.setRawMode(true)
+process.stdout.write('smoke terminal ready\\r\\n')
+// A marker file stands for a permission prompt: Claude Code waits for the
+// person until it is gone.
+let asking=false
+setInterval(()=>{
+ const on=require('node:fs').existsSync('ask-permission')
+ if(on!==asking){asking=on;run(on?'PermissionRequest':'PostToolUse',{tool_name:'Bash'})}
+},150)
 let typed=''
 process.stdin.on('data',chunk=>{
  typed+=chunk
@@ -79,6 +88,30 @@ process.stdin.on('data',chunk=>{
 `,
   { mode: 0o755 },
 );
+// The home dashboard is shown with these counts, and each count equals the
+// number of items listed in its group.
+async function home(
+  p: Page,
+  counts: { running: number; waiting: number; done: number },
+) {
+  await p.locator(".board .counts").waitFor();
+  for (const [group, n] of Object.entries(counts)) {
+    await p
+      .locator(`.counts b[data-count="${group}"]`, {
+        hasText: new RegExp(`^${n}$`),
+      })
+      .waitFor();
+    assert.equal(
+      await p.locator(`.group[data-group="${group}"] .item`).count(),
+      n,
+      group,
+    );
+  }
+}
+const item = (p: Page, group: string, goal: string) =>
+  p.locator(`.group[data-group="${group}"] .item`, {
+    has: p.locator(".item-main > b").getByText(goal, { exact: true }),
+  });
 const live = process.argv.includes("--live-policy");
 const instance = await launch({
   cwd: dir,
@@ -125,6 +158,14 @@ try {
       );
     }
   };
+  // The home dashboard opens first. Its counts match its lists.
+  await home(p, { running: 0, waiting: 0, done: 0 });
+  await p
+    .locator(".board .empty", { hasText: "아직 작업이 없습니다" })
+    .waitFor();
+  assert.equal(await p.locator(".steps").isVisible(), false);
+  await click("＋ 새 작업");
+  await p.locator(".board").waitFor({ state: "detached" });
   if (!live) {
     const shot = join(dir, "shot one.png"),
       spec = join(dir, "spec.md");
@@ -150,6 +191,19 @@ try {
     await terms.nth(0).fill("smoke criterion");
     await terms.nth(1).fill("test -f context.txt");
     await stage("조건 합의");
+    // Home and back keeps the goal being written; home lists it as a draft.
+    await click("⌂ 홈");
+    await home(p, { running: 0, waiting: 1, done: 0 });
+    await item(p, "waiting", "smoke goal")
+      .getByText("초안 · 시작 전")
+      .waitFor();
+    await click("작업 화면으로");
+    await stage("조건 합의");
+    assert.equal(
+      await p.locator(".composer textarea").inputValue(),
+      "smoke goal",
+    );
+    assert.equal(await terms.nth(0).inputValue(), "smoke criterion");
     // Keyboard focus is visible on buttons and inputs.
     await p.getByRole("button", { name: "＋ 첨부" }).focus();
     await p.keyboard.press("Shift+Tab");
@@ -315,11 +369,45 @@ try {
       /Pre-approved[^\n]*\n- Bash\(npm i -D smoke-pkg\)/,
     );
     await p.screenshot({ path: join(dir, "parallel.png") });
+    // Both sessions are 진행 중 on home; the one waiting for permission is
+    // marked and listed first. Going home and back keeps both sessions and
+    // the terminal output.
+    const rows = p.locator(".work .xterm-rows");
+    await rows.getByText(/smoke.terminal.ready/).waitFor();
+    writeFileSync(join(second, "ask-permission"), "");
+    await view.getByText("권한 확인 필요").waitFor();
+    await click("⌂ 홈");
+    await home(p, { running: 2, waiting: 0, done: 0 });
+    const first = p.locator('.group[data-group="running"] .item').first();
+    await first.getByText("확인 필요", { exact: true }).waitFor();
+    await first.getByText("권한 확인 필요").waitFor();
+    assert.match(await first.innerText(), /smoke goal parallel refined\n/);
+    await first.locator(".item-project", { hasText: "second" }).waitFor();
+    const other = item(p, "running", "smoke goal");
+    await other.locator(".item-project", { hasText: "molt-smoke" }).waitFor();
+    assert.equal(
+      await other.getByText("확인 필요", { exact: true }).count(),
+      0,
+    );
+    for (const it of [first, other])
+      assert.match(await it.locator("time").innerText(), /오늘 /);
+    assert.equal(await p.locator(".work").isVisible(), false);
+    await p.screenshot({ path: join(dir, "dashboard.png") });
+    await click("작업 화면으로");
+    await rows.getByText(/smoke.terminal.ready/).waitFor();
+    assert.equal(await p.locator(".lane[data-active]").count(), 2);
+    rmSync(join(second, "ask-permission"));
+    await view.getByText("완료 · Bash").waitFor();
     await p
       .locator(".lane button[aria-pressed]", { hasText: "molt-smoke" })
       .click();
     await p.locator(".lane[data-current]", { hasText: "molt-smoke" }).waitFor();
     await view.getByText(/후속 지시/).waitFor();
+    // The picked lane's terminal shows the output it had.
+    await p
+      .locator(".work .xterm-rows")
+      .getByText(/smoke.terminal.ready/)
+      .waitFor();
     await instance.evaluate(
       ({ dialog }, list) => {
         dialog.showOpenDialogSync = (() => list) as any;
@@ -391,6 +479,17 @@ try {
     await view.getByText(/후속 지시/).waitFor();
     await click("종료");
     await view.getByText(/이전 작업/).waitFor();
+    // A second parallel goal in the same folder (slot 2), stopped unfinished:
+    // it must still be listed after a full restart.
+    await click("＋ 병렬 작업");
+    await p.locator(".lane[data-current]", { hasText: / 2/ }).waitFor();
+    await p.locator(".composer textarea").fill("verified smoke goal slot 2");
+    await p.locator(".contract textarea").nth(0).fill("slot criterion");
+    await click("새 목표 시작");
+    await view.getByText(/후속 지시/).waitFor();
+    // The stopped lane's tab also reads "세션 종료": name the button exactly.
+    await p.getByRole("button", { name: "종료", exact: true }).click();
+    await view.getByText(/이전 작업/).waitFor();
   }
   await click("정책 실험");
   await click("Claude로 개선");
@@ -422,6 +521,83 @@ try {
   throw e;
 } finally {
   await instance.close();
+}
+if (!live) {
+  // Fully quit and relaunched: lanes are not restored, but home still lists
+  // the stopped work of every folder, including the second parallel goal in
+  // the same folder, and opens it in its own folder and slot.
+  const again = await launch({
+    cwd: dir,
+    args: [resolve("."), "--user-data-dir=" + join(dir, "data")],
+    env: {
+      ...process.env,
+      MOLTLOOP_HOME: dir,
+      PATH: dir + ":" + process.env.PATH,
+    },
+  });
+  try {
+    const p = await again.firstWindow();
+    p.setDefaultTimeout(8000);
+    const view = p.locator("main > :not(.lanes)");
+    await home(p, { running: 0, waiting: 3, done: 0 });
+    const slot = item(p, "waiting", "verified smoke goal slot 2");
+    await slot
+      .locator(".item-project", { hasText: /molt-smoke-\w+ 2/ })
+      .waitFor();
+    await slot.getByText("멈춤 · 이어서 실행 가능").waitFor();
+    await item(p, "waiting", "smoke goal").waitFor();
+    await item(p, "waiting", "smoke goal parallel refined")
+      .locator(".item-project", { hasText: "second" })
+      .waitFor();
+    // Resume from home: the right folder and slot, then the work screen.
+    await slot
+      .getByRole("button", { name: "이어서 실행", exact: true })
+      .click();
+    await p.locator(".board").waitFor({ state: "detached" });
+    await p.locator(".lane[data-current]", { hasText: / 2/ }).waitFor();
+    await view.getByText(/후속 지시/).waitFor();
+    assert.match(
+      readFileSync(join(dir, "prompt.txt"), "utf8"),
+      /^Resume the current goal/,
+    );
+    assert.match(
+      readFileSync(join(dir, "context.txt"), "utf8"),
+      /Current goal:\nverified smoke goal slot 2/,
+    );
+    await p.getByRole("button", { name: "⌂ 홈" }).click();
+    await home(p, { running: 1, waiting: 2, done: 0 });
+    await p.getByRole("button", { name: "작업 화면으로" }).click();
+    await p.getByRole("button", { name: "종료", exact: true }).click();
+    await view.getByText(/이전 작업/).waitFor();
+    // New work from home opens an empty composer beside the used lane; the
+    // draft written there is listed, and deleted only after confirming.
+    await p.getByRole("button", { name: "⌂ 홈" }).click();
+    await home(p, { running: 0, waiting: 3, done: 0 });
+    await p.getByRole("button", { name: "＋ 새 작업" }).click();
+    await p.locator(".lane[data-current]", { hasText: "molt-smoke" }).waitFor();
+    assert.equal(await p.locator(".lane").count(), 2);
+    await p.locator(".composer textarea").fill("draft to delete");
+    await p.getByRole("button", { name: "⌂ 홈" }).click();
+    await home(p, { running: 0, waiting: 4, done: 0 });
+    const doomed = item(p, "waiting", "draft to delete");
+    await doomed
+      .getByRole("button", { name: "draft to delete 초안 삭제" })
+      .click();
+    await doomed.getByText("이 초안을 삭제할까요?").waitFor();
+    await doomed.getByRole("button", { name: "취소" }).click();
+    await home(p, { running: 0, waiting: 4, done: 0 });
+    await doomed
+      .getByRole("button", { name: "draft to delete 초안 삭제" })
+      .click();
+    await doomed.getByRole("button", { name: "삭제", exact: true }).click();
+    await home(p, { running: 0, waiting: 3, done: 0 });
+    assert.equal(await item(p, "waiting", "draft to delete").count(), 0);
+    await p.getByRole("button", { name: "작업 화면으로" }).click();
+    assert.equal(await p.locator(".composer textarea").inputValue(), "");
+  } finally {
+    await again.close();
+  }
+  console.log("PASS restart home");
 }
 if (!live) {
   // A launch from Finder starts in "/": the project folder is chosen before
@@ -461,6 +637,9 @@ exec /bin/sh -c "$c"
       const p = await finder.firstWindow();
       p.setDefaultTimeout(8000);
       if (first) {
+        // Home first, empty for this data folder; new work picks a project.
+        await home(p, { running: 0, waiting: 0, done: 0 });
+        await p.getByRole("button", { name: "＋ 새 작업" }).click();
         await stage(p, "프로젝트 선택");
         assert.equal(await p.locator(".composer").count(), 0);
         // Claude suggests a project from the goal; nothing is created or
@@ -508,6 +687,17 @@ exec /bin/sh -c "$c"
           dialog.showOpenDialogSync = (() => [path]) as any;
         }, project);
         await p.getByRole("button", { name: "다른 폴더…" }).click();
+      }
+      if (!first) {
+        // Relaunched: the stopped goal is listed on home and opens in its
+        // own folder.
+        await home(p, { running: 0, waiting: 1, done: 0 });
+        const stopped = item(p, "waiting", "smoke goal finder");
+        await stopped
+          .locator(".item-project", { hasText: "finder project" })
+          .waitFor();
+        await stopped.locator(".item-main").click();
+        await p.locator(".board").waitFor({ state: "detached" });
       }
       await stage(p, "목표 입력");
       await p.locator(".project", { hasText: "finder project" }).waitFor();
@@ -616,6 +806,8 @@ if (!live) {
   try {
     const p = await app.firstWindow();
     p.setDefaultTimeout(15000);
+    await home(p, { running: 0, waiting: 0, done: 0 });
+    await p.getByRole("button", { name: "＋ 새 작업" }).click();
     const start = p.getByRole("button", { name: /새 목표 시작/ });
     await p.locator(".composer textarea").fill("finish goal");
     await p.locator(".contract textarea").nth(0).fill("feature committed");
@@ -659,6 +851,49 @@ if (!live) {
     assert.doesNotMatch(git("worktree", "list"), /\.moltloop/);
     // The next goal offers the project's last policy, without consent.
     assert.equal(await policy.inputValue(), "local");
+    // A finished goal is 완료 on home; opening it shows its record without
+    // starting a session.
+    await p.getByRole("button", { name: "⌂ 홈" }).click();
+    await home(p, { running: 0, waiting: 0, done: 1 });
+    const done = item(p, "done", "finish goal");
+    await done.getByText(/✓ 완료 · 로컬 병합 · 정리 완료/).waitFor();
+    await done.locator(".item-main").click();
+    const record = p.getByRole("dialog", { name: "작업 기록" });
+    await record.getByText(/세션을 다시 시작하지 않습니다/).waitFor();
+    await record
+      .locator(".record li", { hasText: "finished" })
+      .first()
+      .waitFor();
+    await record
+      .locator(".record li", { hasText: "verification" })
+      .first()
+      .waitFor();
+    await p.screenshot({ path: join(dir, "record.png") });
+    await p.keyboard.press("Escape");
+    await record.waitFor({ state: "detached" });
+    await home(p, { running: 0, waiting: 0, done: 1 });
+    await done.locator(".item-main").click();
+    await record.getByRole("button", { name: /폴더 열기/ }).click();
+    await p.locator(".board").waitFor({ state: "detached" });
+    await p.getByText(/이전 작업을 마쳤습니다/).waitFor();
+    assert.equal(await p.locator(".lane[data-active]").count(), 0);
+    assert.equal(await p.locator(".work").isVisible(), false);
+    // A later goal in the same folder leaves the earlier one in 완료.
+    await p.locator(".composer textarea").fill("smoke goal two");
+    await p.locator(".contract textarea").nth(0).fill("second criterion");
+    await policy.selectOption("off");
+    await start.click();
+    await p
+      .locator("main > :not(.lanes)")
+      .getByText(/후속 지시/)
+      .waitFor();
+    await p.getByRole("button", { name: "종료" }).click();
+    await p.getByText(/이전 작업을 이어갈까요/).waitFor();
+    await p.getByRole("button", { name: "⌂ 홈" }).click();
+    await home(p, { running: 0, waiting: 1, done: 1 });
+    await item(p, "waiting", "smoke goal two").waitFor();
+    await item(p, "done", "finish goal").waitFor();
+    await p.screenshot({ path: join(dir, "history.png") });
   } finally {
     await app.close();
   }

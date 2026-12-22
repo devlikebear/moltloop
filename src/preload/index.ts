@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   ActName,
   AppState,
+  Board,
+  BoardRecord,
+  BoardTarget,
   Draft,
   ProjectChoice,
   ProjectList,
@@ -24,6 +27,11 @@ function project(
 ): Promise<ProjectSummary>;
 function project(action: string, scope: string, payload?: unknown) {
   return ipcRenderer.invoke("project", action, scope, payload);
+}
+function dashboard(action: "list"): Promise<Board>;
+function dashboard(action: "record", target: BoardTarget): Promise<BoardRecord>;
+function dashboard(action: string, payload?: unknown) {
+  return ipcRenderer.invoke("dashboard", action, payload);
 }
 function listen(name: "output", callback: (data: string) => void): () => void;
 function listen(name: "state", callback: (data: AppState) => void): () => void;
@@ -65,6 +73,7 @@ const api = {
     ipcRenderer.invoke("refine", scope, chat, draft, files, terms),
   refineCancel: () => ipcRenderer.send("refine-cancel"),
   project,
+  dashboard,
   projectCancel: () => ipcRenderer.send("project-cancel"),
   paste: async (file: File): Promise<string> =>
     ipcRenderer.invoke(

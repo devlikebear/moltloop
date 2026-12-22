@@ -150,6 +150,13 @@ export function open(host: Host, store: string) {
     },
   );
   ipc.on("project-cancel", () => matching?.abort());
+  // Home dashboard: the work of every known folder, read on request, and
+  // one finished task's record, read without restarting it.
+  ipc.handle("dashboard", (_, action: string, payload: unknown) => {
+    if (action === "list") return host.board();
+    if (action === "record") return host.record(payload);
+    throw Error("알 수 없는 홈 요청입니다");
+  });
   ipc.on("input", (_, s, key) => {
     if (host.owns(win) && key === host.scope()) {
       host.session.typed(s);
@@ -159,6 +166,71 @@ export function open(host: Host, store: string) {
   ipc.on("resize", (_, x, y, key) => {
     if (host.owns(win) && key === host.scope()) host.session.pty?.resize(x, y);
   });
+  // Start a new goal or resume the current one in the shown lane. The lane
+  // is read at call time: opening an item from the home dashboard changes it.
+  async function begin(
+    name: "start" | "resume",
+    raw: string,
+    text: string,
+    extra: unknown,
+  ) {
+    const { session, root } = host;
+    if (session.pty || isBusy()) throw Error("실행 중입니다");
+    if (!host.chosen()) throw Error("프로젝트 폴더를 먼저 선택하세요");
+    starting = true;
+    refresh();
+    try {
+      // No goal starts without agreed completion conditions.
+      const agreed = contract(extra);
+      const fresh = name === "start" && !!text.trim();
+      if (fresh && !agreed.criteria.length)
+        throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
+      // Pushing, merging and releasing change the remote: the
+      // person ticks consent for exactly this policy.
+      if (
+        fresh &&
+        external(agreed.finish) &&
+        (extra as { consent?: unknown } | undefined)?.consent !== agreed.finish
+      )
+        throw Error(
+          "원격 저장소를 바꾸는 마무리 정책은 자동 실행 승인을 체크해야 시작합니다",
+        );
+      // Everything that can fail before Claude starts runs first, so
+      // a failed start keeps the previous goal and the composer.
+      await session.loadPolicy(rules());
+      // A goal with a wrap-up policy gets its own branch and
+      // worktree; the project's checkout is left alone.
+      const workspace =
+        fresh && agreed.finish
+          ? await prepare(
+              root,
+              session.memory.task + 1,
+              text.trim(),
+              agreed.finish,
+            )
+          : undefined;
+      if (fresh) {
+        session.memory.start(text.trim(), agreed, workspace);
+        host.choose(root);
+        remember(root, raw);
+      }
+      const where = session.policy()?.ws;
+      if (where && !existsSync(where.path))
+        throw Error(
+          session.memory.finished
+            ? "마무리 정책으로 끝나 작업 폴더를 정리한 목표입니다. 새 목표를 시작하세요"
+            : "목표의 작업 폴더(워크트리)가 없습니다 · " + where.path,
+        );
+      // Never end without a session or a reason on screen.
+      if (!session.memory.goal)
+        throw Error("이어서 실행할 목표가 없습니다. 새 목표를 시작하세요");
+      if (!binary) throw Error(MISSING);
+      host.resetTerminal();
+      await session.open(where?.path ?? root, name === "resume");
+    } finally {
+      starting = false;
+    }
+  }
   ipc.handle(
     "act",
     async (
@@ -215,6 +287,8 @@ export function open(host: Host, store: string) {
             "now",
             "toggle",
             "suggest",
+            "home",
+            "work",
           ].includes(name)
         )
           throw Error("버전 검증을 먼저 마무리하세요");
@@ -259,66 +333,28 @@ export function open(host: Host, store: string) {
             break;
           case "start":
           case "resume":
-            if (session.pty || isBusy()) throw Error("실행 중입니다");
-            if (!host.chosen()) throw Error("프로젝트 폴더를 먼저 선택하세요");
-            {
-              starting = true;
-              refresh();
-              try {
-                // No goal starts without agreed completion conditions.
-                const agreed = contract(extra);
-                const fresh = name === "start" && !!text.trim();
-                if (fresh && !agreed.criteria.length)
-                  throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
-                // Pushing, merging and releasing change the remote: the
-                // person ticks consent for exactly this policy.
-                if (
-                  fresh &&
-                  external(agreed.finish) &&
-                  (extra as { consent?: unknown } | undefined)?.consent !==
-                    agreed.finish
-                )
-                  throw Error(
-                    "원격 저장소를 바꾸는 마무리 정책은 자동 실행 승인을 체크해야 시작합니다",
-                  );
-                // Everything that can fail before Claude starts runs first, so
-                // a failed start keeps the previous goal and the composer.
-                await session.loadPolicy(rules());
-                // A goal with a wrap-up policy gets its own branch and
-                // worktree; the project's checkout is left alone.
-                const workspace =
-                  fresh && agreed.finish
-                    ? await prepare(
-                        root,
-                        session.memory.task + 1,
-                        text.trim(),
-                        agreed.finish,
-                      )
-                    : undefined;
-                if (fresh) {
-                  session.memory.start(text.trim(), agreed, workspace);
-                  host.choose(root);
-                  remember(root, raw);
-                }
-                const where = session.policy()?.ws;
-                if (where && !existsSync(where.path))
-                  throw Error(
-                    session.memory.finished
-                      ? "마무리 정책으로 끝나 작업 폴더를 정리한 목표입니다. 새 목표를 시작하세요"
-                      : "목표의 작업 폴더(워크트리)가 없습니다 · " + where.path,
-                  );
-                // Never end without a session or a reason on screen.
-                if (!session.memory.goal)
-                  throw Error(
-                    "이어서 실행할 목표가 없습니다. 새 목표를 시작하세요",
-                  );
-                if (!binary) throw Error(MISSING);
-                host.resetTerminal();
-                await session.open(where?.path ?? root, name === "resume");
-              } finally {
-                starting = false;
-              }
-            }
+            await begin(name, raw, text, extra);
+            break;
+          case "home":
+            host.home();
+            break;
+          case "work":
+            host.work();
+            break;
+          case "open":
+            // Like picking a lane; resume then runs the opened folder/slot's
+            // current goal exactly as its own 이어서 실행 button would.
+            if (isBusy() || session.sending) throw Error("입력 처리 중입니다");
+            host.open(extra);
+            if ((extra as { resume?: unknown } | undefined)?.resume === true)
+              await begin("resume", "", "", undefined);
+            break;
+          case "create":
+            if (isBusy()) throw Error("입력 처리 중입니다");
+            host.create();
+            break;
+          case "forget":
+            host.forget(raw);
             break;
           case "note":
             if (text.trim()) session.memory.record("decision", text);

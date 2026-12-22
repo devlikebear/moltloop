@@ -2,11 +2,19 @@ import { app, type BrowserWindow } from "electron";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
-import { realpathSync, existsSync, appendFileSync, rmSync } from "node:fs";
+import {
+  realpathSync,
+  existsSync,
+  appendFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { Memory } from "./memory";
 import { Session } from "./session";
 import { Lanes } from "./lanes";
+import { Projects } from "./projects";
+import { classify, parseDraftKey, Scanner, MAX_SLOT } from "./dashboard";
 import { recent, remember, usable } from "./recent";
 import { snapshot, checkpoint, readJSON, validate } from "./update";
 import { fingerprint } from "./build-id";
@@ -14,6 +22,7 @@ import {
   scopeKey,
   written,
   type AppState,
+  type BoardTarget,
   type Draft,
   type LaneSummary,
 } from "../shared";
@@ -35,6 +44,8 @@ type Transfer = {
   paths: Map<View, string>;
   temporary: Set<string>;
   epoch: number;
+  // The home dashboard was shown; absent from managers before it existed.
+  dashboard?: boolean;
   autoCheck: boolean;
   lastAttempt: string;
   source: string;
@@ -92,6 +103,12 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       rmSync(path, { recursive: true, force: true, maxRetries: 2 });
   }
   let autoCheck = saved?.autoCheck ?? true;
+  // The home dashboard opens first on launch. A self-update handover keeps
+  // the screen the person was using; a manager from before the dashboard
+  // only had the work screen.
+  let dashboard = saved ? !!saved.dashboard : true;
+  const scanner = new Scanner(store);
+  const registry = new Projects();
   // One lane per goal; several may share a folder. Every lane owns a Claude
   // Code PTY that keeps running while another lane is shown; only the shown
   // lane streams to the window.
@@ -168,6 +185,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       paths,
       temporary,
       epoch,
+      dashboard,
       autoCheck,
       lastAttempt,
       source: active.build,
@@ -237,6 +255,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         scope: scope(),
         epoch,
         draft: drafts[scope()],
+        dashboard,
         home: root === home,
         status: session.status,
         reason: session.reason,
@@ -547,6 +566,66 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       replay();
     }
   }
+  // Folders whose work the dashboard lists and may open: the folders the
+  // person chose (registered projects and recent folders), so opening an
+  // item never makes an unchosen folder a place where goals run. A missing
+  // folder is skipped.
+  function known() {
+    const names = new Map<string, string>();
+    try {
+      for (const p of registry.list()) names.set(p.root, p.name);
+    } catch {}
+    const roots = new Set([...names.keys(), ...folders]);
+    return [...roots]
+      .filter((root) => {
+        try {
+          return statSync(root).isDirectory();
+        } catch {
+          return false;
+        }
+      })
+      .map((root) => ({
+        root,
+        project: names.get(root) || root.split("/").pop() || root,
+      }));
+  }
+  function board() {
+    const roots = known();
+    const { histories, skipped } = scanner.scan(roots);
+    const exists = new Set(roots.map((r) => r.root));
+    return classify({
+      histories,
+      skipped,
+      name: (root) =>
+        roots.find((r) => r.root === root)?.project ?? root.split("/").pop()!,
+      lanes: lanes.list.map((l) => ({
+        id: l.id,
+        root: l.root,
+        slot: l.slot,
+        task: l.session.memory.task,
+        goal: l.session.memory.goal,
+        live: !!l.pty,
+        attention: l.waiting || !!l.session.reason,
+        status: l.session.status,
+      })),
+      drafts: Object.entries(drafts)
+        .filter(([key]) => exists.has(parseDraftKey(key)?.root ?? ""))
+        .map(([key, draft]) => ({ key, draft })),
+    });
+  }
+  // An item the dashboard may open: a known folder and a slot in range.
+  function item(raw: unknown): BoardTarget {
+    const t = (raw ?? {}) as Record<string, unknown>;
+    const slot = Number(t.slot);
+    const entry = known().find((r) => r.root === t.root);
+    if (!entry || !Number.isInteger(slot) || slot < 0 || slot >= MAX_SLOT)
+      throw Error("열 수 없는 작업입니다");
+    return {
+      root: entry.root,
+      slot,
+      task: Number.isInteger(t.task) ? (t.task as number) : undefined,
+    };
+  }
   const host = {
     identity,
     lost,
@@ -613,6 +692,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
           goalFiles: [],
           ...(drafts[key] as Draft | undefined),
           goal,
+          saved: new Date().toISOString(),
         };
         checkpoint(prefix + ".json", drafts);
       }
@@ -629,6 +709,53 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       if (shown) show();
     },
     refresh,
+    board,
+    record(raw: unknown) {
+      const t = item(raw);
+      if (t.task === undefined) throw Error("작업 기록을 찾을 수 없습니다");
+      const project = known().find((r) => r.root === t.root)?.project ?? t.root;
+      return scanner.record(t.root, t.slot, t.task, project);
+    },
+    get dashboard() {
+      return dashboard;
+    },
+    // Switching screens changes only what is shown: sessions keep running
+    // and the work screen stays mounted with its terminal and draft.
+    home() {
+      dashboard = true;
+    },
+    work() {
+      dashboard = false;
+    },
+    // Open an item: its folder and slot in the work screen. The person chose
+    // this folder before (it is a known one) and chooses it again here.
+    open(raw: unknown) {
+      const t = item(raw);
+      lanes.open(t.root, t.slot);
+      choose(t.root);
+      dashboard = false;
+      show();
+    },
+    // New work: an empty composer. The shown lane is used when it holds
+    // nothing yet; otherwise a new lane opens in its chosen folder (or the
+    // last chosen one), like the parallel button.
+    create() {
+      const lane = current();
+      const empty =
+        !lane.pty && !lane.session.memory.goal && !written(drafts[scope()]);
+      const path = folders.includes(lane.root) ? lane.root : folders[0];
+      dashboard = false;
+      if (!empty && path) lanes.spawn(path);
+      show();
+    },
+    // Delete a draft the person confirmed. The shown lane's composer is
+    // remounted so it does not write the draft back.
+    forget(key: string) {
+      if (!(key in drafts)) throw Error("없는 초안입니다");
+      delete drafts[key];
+      checkpoint(prefix + ".json", drafts);
+      if (key === scope()) replay();
+    },
     scope,
     select,
     init,
@@ -643,7 +770,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     owns: (win: BrowserWindow) => win === active.win,
     draft(win: BrowserWindow, key: string, data: Draft) {
       if (win !== active.win || key !== scope()) return;
-      drafts[key] = data;
+      drafts[key] = { ...data, saved: new Date().toISOString() };
       checkpoint(prefix + ".json", drafts);
     },
     async start() {
