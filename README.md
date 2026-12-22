@@ -11,6 +11,8 @@ npm ci
 npm run dev
 ```
 
+앱을 열면 **홈**이 먼저 나옵니다. 고른 적 있는 모든 프로젝트 폴더의 작업을 한 화면에서 **진행 중**(Claude Code 세션이 실행 중, 권한이나 입력을 기다리면 `확인 필요`), **대기 중**(시작하지 않은 초안과 끝나지 않은 채 멈춘 현재 목표), **완료**(끝난 것으로 기록된 목표, 같은 폴더의 이전 목표 포함)로 나눠 개수와 함께 보여 줍니다. 항목을 누르면 그 폴더와 병렬 작업 칸의 작업 화면으로 가고, 멈춘 작업은 **이어서 실행**으로 바로 재개합니다. 완료 항목은 세션을 다시 시작하지 않고 기록만 엽니다. 초안은 확인을 거쳐 삭제할 수 있고, **＋ 새 작업**으로 새 목표를 씁니다. 헤더의 **⌂ 홈** 버튼으로 언제든 돌아올 수 있으며, 화면을 오가도 실행 중인 세션, 터미널 출력, 작성 중인 초안은 그대로입니다. 목록은 기존 작업 기록과 초안에서 읽으므로 앱을 다시 실행해도 남아 있습니다. 끝나기 전에 새 목표로 바뀐 이전 목표는 이어서 실행할 수 없어 목록에 나오지 않습니다.
+
 먼저 **프로젝트 선택** 단계에서 Claude Code가 작업할 폴더를 고르고 목표를 입력하세요. 폴더를 고르기 전에는 목표를 쓰거나 시작할 수 없습니다. 터미널의 `npm run dev`로 실행하면 그 폴더가 선택되고, Finder나 Dock에서 열면(작업 폴더가 `/`) 마지막으로 고른 프로젝트가 열립니다. 이때 macOS는 기본 `PATH`만 주므로, Moltloop가 시작할 때 로그인 셸의 `PATH`를 읽어 `gh`, `npm`, `claude` 같은 명령을 터미널과 똑같이 찾습니다. 고른 폴더는 최근 목록에 남아 한 번에 다시 열 수 있습니다. 시작하기 전에 **완료 조건**과 **검증 명령**을 정해야 합니다. **AI와 구체화**를 누르면 Claude가 프로젝트를 읽고 질문하면서 목표와 함께 두 조건을 제안합니다. 직접 고칠 수 있고, 완료 조건이 하나 이상 있어야 시작됩니다.
 
 - 완료 조건은 Claude에게 전달되고, Claude는 DONE 전에 조건마다 증거를 보여야 합니다.
@@ -58,7 +60,7 @@ npm run dev
 npm run package
 ```
 
-빌드한 뒤 electron-builder로 `release/mac-arm64/Moltloop.app`과 `release/Moltloop-0.1.0-arm64.dmg`를 만듭니다. Apple Silicon 전용이고, 키체인에 있는 Developer ID Application 인증서로 서명하며 공증하지 않습니다. 그래서 다른 Mac에서 처음 열 때는 Gatekeeper 경고가 뜹니다. 설치하려면 실행 중인 Moltloop을 종료하고 `Moltloop.app`을 `/Applications`에 복사합니다. 앱을 닫으면 실행 중인 Claude 터미널도 종료되니, 작업이 없을 때 교체하세요.
+빌드한 뒤 electron-builder로 `release/mac-arm64/Moltloop.app`과 `release/Moltloop-0.2.0-arm64.dmg`를 만듭니다. Apple Silicon 전용이고, 키체인에 있는 Developer ID Application 인증서로 서명하며 공증하지 않습니다. 그래서 다른 Mac에서 처음 열 때는 Gatekeeper 경고가 뜹니다. 설치하려면 실행 중인 Moltloop을 종료하고 `Moltloop.app`을 `/Applications`에 복사합니다. 앱을 닫으면 실행 중인 Claude 터미널도 종료되니, 작업이 없을 때 교체하세요.
 
 macOS는 화면 기록과 손쉬운 사용 권한을 앱 서명에 묶어 저장합니다. 같은 인증서로 서명하면 새로 빌드해 설치해도 권한이 유지됩니다. 인증서가 없으면 `npm run package -- -c.mac.identity=-`로 임시 서명하세요. 임시 서명한 앱은 빌드마다 다른 앱으로 취급되어, 설정에 권한이 켜져 있어도 거부될 수 있습니다. 이때는 `tccutil reset ScreenCapture com.moltloop.app`과 `tccutil reset Accessibility com.moltloop.app`으로 초기화한 뒤 권한을 다시 켜고 앱을 재실행합니다.
 
