@@ -1,4 +1,4 @@
-import { _electron as electron, type Page } from "playwright";
+import type { Page } from "playwright";
 import {
   mkdtempSync,
   writeFileSync,
@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { launch, offScreen } from "./launch";
 const dir = mkdtempSync(join(tmpdir(), "molt-smoke-"));
 mkdirSync(join(dir, "src/policy"), { recursive: true });
 cpSync("fixtures/initial.txt", join(dir, "src/policy/retry.ts"));
@@ -79,7 +80,7 @@ process.stdin.on('data',chunk=>{
   { mode: 0o755 },
 );
 const live = process.argv.includes("--live-policy");
-const instance = await electron.launch({
+const instance = await launch({
   cwd: dir,
   args: [resolve("."), "--user-data-dir=" + join(dir, "data")],
   env: {
@@ -429,6 +430,7 @@ try {
     readFileSync(join(dir, "src/policy/retry.ts"), "utf8"),
     readFileSync("fixtures/initial.txt", "utf8"),
   );
+  await offScreen(instance);
   console.log("PASS", dir);
 } catch (e) {
   console.log(
@@ -465,7 +467,7 @@ exec /bin/sh -c "$c"
     { mode: 0o755 },
   );
   for (const first of [true, false]) {
-    const finder = await electron.launch({
+    const finder = await launch({
       cwd: "/",
       args: [resolve("."), "--user-data-dir=" + join(dir, "finder-data")],
       env: {
@@ -619,7 +621,7 @@ if (!live) {
   writeFileSync(join(project, "readme.txt"), "hi\n");
   git("add", ".");
   git("commit", "-qm", "init");
-  const app = await electron.launch({
+  const app = await launch({
     cwd: project,
     args: [resolve("."), "--user-data-dir=" + join(dir, "git-data")],
     env: {

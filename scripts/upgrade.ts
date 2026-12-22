@@ -1,4 +1,4 @@
-import { _electron as electron, type Page } from "playwright";
+import type { Page } from "playwright";
 import { join, resolve } from "node:path";
 import {
   mkdirSync,
@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import assert from "node:assert/strict";
 import { snapshot } from "../src/main/update";
+import { launch, offScreen } from "./launch";
 const { dir } = snapshot(process.cwd());
 cpSync("out", join(dir, "out"), { recursive: true });
 const data = join(dir, "profile");
@@ -38,7 +39,7 @@ hook('Stop',{last_assistant_message:'BLOCKED: needs new build'})
 `,
   { mode: 0o755 },
 );
-const instance = await electron.launch({
+const instance = await launch({
   cwd: dir,
   args: [dir, "--user-data-dir=" + data],
   env: { ...process.env, PATH: bin + ":" + process.env.PATH },
@@ -297,6 +298,7 @@ try {
   );
   await r.screenshot({ path: join(dir, "recovered.png"), scale: "css" });
   assert.deepEqual(errors, []);
+  await offScreen(instance);
   console.log("PASS upgrade, same PTY", pid.trim(), dir);
 } catch (e) {
   for (const page of instance.windows())

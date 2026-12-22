@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { realpathSync, existsSync, appendFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { background } from "./background";
 import { Memory } from "./memory";
 import { Session } from "./session";
 import { Lanes } from "./lanes";
@@ -294,7 +295,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   // Tell the person, who may be in another app or lane, that a session
   // finished or waits for them.
   function announce(list: LaneSummary[]) {
-    app.setBadgeCount(list.filter((l) => l.mood === "attention").length);
+    if (!background())
+      app.setBadgeCount(list.filter((l) => l.mood === "attention").length);
     const news = notices.update(
       lanes.list.map(({ id, session }) => ({
         id,
@@ -302,7 +304,12 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         pending: session.scheduled,
       })),
     );
-    if (process.env.MOLT_CHECK || !Notification.isSupported()) return;
+    if (
+      background() ||
+      process.env.MOLT_CHECK ||
+      !Notification.isSupported()
+    )
+      return;
     for (const { id, mood } of news) {
       const lane = list.find((l) => l.id === id)!;
       if (lane.current && active.win.isFocused()) continue;
@@ -449,6 +456,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
           [
             "src/main/bootstrap.ts",
             "src/main/path.ts",
+            "src/main/background.ts",
             "scripts/hook.mts",
             "package-lock.json",
             "package.json",
