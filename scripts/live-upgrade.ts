@@ -1,7 +1,7 @@
 // Explicit, metered integration check. The checkout is the upgrade target.
 // Start the old code from an isolated copy so the user's source never changes.
-import { _electron as electron } from "playwright";
 import { snapshot } from "../src/main/update";
+import { launch, offScreen } from "./launch";
 import { fingerprint } from "../src/main/build-id";
 import { join } from "node:path";
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
@@ -23,7 +23,7 @@ execFileSync(join(dir, "node_modules/.bin/electron-vite"), ["build"], {
   cwd: dir,
   stdio: "inherit",
 });
-const app = await electron.launch({
+const app = await launch({
   cwd: home,
   args: [dir, "--user-data-dir=" + profile],
 });
@@ -88,6 +88,7 @@ try {
   assert.equal(start.manager, before);
   assert.equal(done.manager, id);
   assert.equal(fingerprint(home), id);
+  await offScreen(app);
   console.log("PASS live Claude", start.pid, before, "->", id, profile);
 } catch (e) {
   for (const p of app.windows()) {

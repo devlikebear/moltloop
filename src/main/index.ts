@@ -406,6 +406,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
           [
             "src/main/bootstrap.ts",
             "src/main/path.ts",
+            "src/main/background.ts",
             "scripts/hook.mts",
             "package-lock.json",
             "package.json",
