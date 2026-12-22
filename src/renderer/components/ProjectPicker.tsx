@@ -5,7 +5,8 @@ import type {
   ProjectSuggestion,
   ProjectSummary,
 } from "../../shared";
-import { name, reason, tilde, type Act } from "../ui";
+import { enter, name, reason, tilde, type Act } from "../ui";
+import { Icon } from "./Icon";
 // Finding the project for a goal in the project step. Nothing is created or
 // switched until the person confirms: an existing project Claude suggested,
 // or a new project (a git folder under the projects base) with a name.
@@ -22,12 +23,14 @@ export function ProjectPicker({
   goal,
   finding,
   find,
-  tone,
+  lead,
+  fold,
   enabled,
   locked,
   pending,
   lock,
   report,
+  unfold,
 }: {
   s: AppState;
   act: Act;
@@ -36,17 +39,24 @@ export function ProjectPicker({
   find: (
     f: Finding | undefined | ((old?: Finding) => Finding | undefined),
   ) => void;
-  tone: (key: string) => string;
+  // This card holds the stage's primary action.
+  lead: boolean;
+  // The goal is being refined: give the room to that.
+  fold: boolean;
   enabled: boolean;
   // A request, refinement or preview is underway.
   locked: boolean;
   pending: boolean;
   lock: (on: boolean) => void;
   report: (s: string) => void;
+  unfold: () => void;
 }) {
   const projectable = enabled && typeof window.loop.project === "function";
   const [topic, setTopic] = useState(""),
     [base, setBase] = useState("");
+  // A chosen project is one line until the person wants another.
+  const [opened, open] = useState(false);
+  const wide = !s.chosen || (opened && !fold) || !!finding;
   // Recent projects not already open in this or another lane.
   const others = (s.recent ?? [])
     .filter((p) => !s.lanes.some((l) => l.root === p))
@@ -78,9 +88,16 @@ export function ProjectPicker({
       report(reason(e));
     }
   }
+  const propose = () =>
+    find({
+      phase: "new",
+      name: topic.trim().split(/\s+/).slice(0, 4).join(" "),
+      reason: "",
+    });
   function cancelFinding() {
     window.loop.projectCancel?.();
     find(undefined);
+    open(false);
   }
   // Apply the confirmed choice. The main process selects the folder and
   // carries the typed goal into its composer; this view is then replaced.
@@ -101,162 +118,182 @@ export function ProjectPicker({
       lock(false);
     }
   }
+  const create = (value: string) => {
+    if (value.trim()) useProject({ kind: "new", name: value.trim() });
+  };
   return (
-    <div className="project" aria-label="프로젝트 폴더">
-      <div>
-        <small>프로젝트</small>
-        {s.chosen ? (
-          <>
-            <span className="name">{name(s.root)}</span>
-            <code title={s.root}>{tilde(s.user, s.root)}</code>
-          </>
-        ) : (
-          <span className="name">아직 고르지 않았습니다</span>
-        )}
-      </div>
-      <button
-        className={tone("folder")}
-        disabled={locked}
-        title="Claude Code가 작업할 폴더를 고릅니다"
-        onClick={() => act("folder")}
-      >
-        {s.chosen ? "다른 폴더…" : "폴더 선택…"}
-      </button>
-      {others.length > 0 && (
-        <ul aria-label="최근 프로젝트">
-          {others.map((p) => (
-            <li key={p}>
-              <button
-                className="quiet"
-                title={p}
-                disabled={locked}
-                onClick={() => act("folder", p)}
-              >
-                {name(p)}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {projectable && !finding && (
-        <form
-          className="finder"
-          aria-label="목표로 프로젝트 찾기"
-          onSubmit={(e) => {
-            e.preventDefault();
-            suggestProject();
-          }}
-        >
-          <input
-            aria-label="어떤 작업인가요?"
-            placeholder="어떤 작업인가요? · Claude가 맞는 프로젝트를 찾거나 새로 만듭니다"
-            value={topic}
-            readOnly={locked}
-            onChange={(e) => setTopic(e.target.value)}
-          />
+    <div className="project" role="group" aria-label="프로젝트 폴더">
+      {s.chosen && (
+        <div className="chosen">
+          <Icon name="folder" />
+          <span className="name">{name(s.root)}</span>
+          <code title={s.root}>{tilde(s.user, s.root)}</code>
+          {s.shared && (
+            <span
+              className="shared"
+              title="다른 작업 창이 같은 폴더에서 작업합니다. 마무리 정책을 켜면 이 목표는 전용 브랜치·워크트리에서 작업합니다"
+            >
+              같은 폴더 동시 작업
+            </span>
+          )}
           <button
-            type="submit"
-            className="quiet"
-            disabled={locked || !s.installed || !(topic.trim() || goal.trim())}
+            className="quiet small"
+            aria-expanded={wide}
+            disabled={locked || !!finding}
+            onClick={() => {
+              open(!wide);
+              if (!wide) unfold();
+            }}
           >
-            Claude 추천　✦
+            바꾸기 <Icon name="down" />
           </button>
-          <button
-            type="button"
-            className="quiet"
-            disabled={locked}
-            onClick={() =>
-              find({
-                phase: "new",
-                name: topic.trim().split(/\s+/).slice(0, 4).join(" "),
-                reason: "",
-              })
-            }
-          >
-            새 프로젝트…
-          </button>
-        </form>
+        </div>
       )}
-      {finding && (
-        <div className="decide" aria-label="프로젝트 확인">
-          {finding.phase === "finding" && (
-            <p>Claude가 맞는 프로젝트를 찾고 있습니다…</p>
-          )}
-          {finding.phase === "confirm" && (
-            <p>
-              추천 · <b>{finding.suggestion.project.name}</b>{" "}
-              <code title={finding.suggestion.project.root}>
-                {tilde(s.user, finding.suggestion.project.root)}
-              </code>
-              {finding.suggestion.reason && (
-                <span> · {finding.suggestion.reason}</span>
-              )}
-            </p>
-          )}
-          {finding.phase === "new" && (
-            <>
-              <p>
-                {finding.reason ? finding.reason + " · " : ""}새 프로젝트를{" "}
-                {base ? tilde(s.user, base) + "/" : ""}에 git 저장소로 만듭니다
-              </p>
-              <input
-                aria-label="새 프로젝트 이름"
-                placeholder="새 프로젝트 이름"
-                value={finding.name}
-                readOnly={pending}
-                onChange={(e) => find({ ...finding, name: e.target.value })}
-              />
-            </>
-          )}
-          <footer>
-            {finding.phase === "confirm" && (
-              <>
+      {wide && (
+        <div className="choices">
+          {!finding && (
+            <ul aria-label="최근 프로젝트">
+              {others.map((p) => (
+                <li key={p}>
+                  <button
+                    title={p}
+                    disabled={locked}
+                    onClick={() => act("folder", p)}
+                  >
+                    <Icon name="folder" />
+                    <b>{name(p)}</b>
+                    <small>{tilde(s.user, p)}</small>
+                  </button>
+                </li>
+              ))}
+              <li>
                 <button
-                  className={tone("project")}
-                  disabled={pending}
-                  onClick={() =>
-                    useProject({
-                      kind: "project",
-                      id: finding.suggestion.project.id,
-                    })
+                  className={lead ? "primary" : undefined}
+                  disabled={locked}
+                  title="Claude Code가 작업할 폴더를 고릅니다 ⌘O"
+                  onClick={() => act("folder")}
+                >
+                  <Icon name={lead ? "folder" : "plus"} />
+                  <b>{s.chosen ? "다른 폴더…" : "폴더 선택…"}</b>
+                </button>
+              </li>
+            </ul>
+          )}
+          {projectable && !finding && (
+            <form
+              aria-label="목표로 프로젝트 찾기"
+              onSubmit={(e) => {
+                e.preventDefault();
+                suggestProject();
+              }}
+            >
+              <label htmlFor="topic">
+                어디서 할지 모르겠다면 하려는 일을 적으세요. Claude가 맞는
+                프로젝트를 찾거나 새로 제안합니다.
+              </label>
+              <div className="row">
+                <input
+                  id="topic"
+                  aria-label="어떤 작업인가요?"
+                  placeholder="예: 날씨 조회에 캐시 붙이기"
+                  value={topic}
+                  readOnly={locked}
+                  onChange={(e) => setTopic(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    locked || !s.installed || !(topic.trim() || goal.trim())
                   }
                 >
-                  이 프로젝트로
+                  <Icon name="spark" /> Claude 추천
                 </button>
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={locked}
+                  onClick={propose}
+                >
+                  새 프로젝트…
+                </button>
+              </div>
+            </form>
+          )}
+          {finding && (
+            <div className="decide" role="group" aria-label="프로젝트 확인">
+              {finding.phase === "finding" && (
+                <p className="thinking" role="status">
+                  <span>Claude가 맞는 프로젝트를 찾고 있습니다</span>
+                </p>
+              )}
+              {finding.phase === "confirm" && (
+                <p>
+                  <b>{finding.suggestion.project.name}</b>{" "}
+                  <code title={finding.suggestion.project.root}>
+                    {tilde(s.user, finding.suggestion.project.root)}
+                  </code>
+                  {finding.suggestion.reason && (
+                    <span>{finding.suggestion.reason}</span>
+                  )}
+                </p>
+              )}
+              {finding.phase === "new" && (
+                <>
+                  <p>
+                    {finding.reason && <span>{finding.reason}</span>}
+                    {base ? tilde(s.user, base) + "/" : ""}에 git 저장소로 새로
+                    만듭니다.
+                  </p>
+                  <input
+                    autoFocus
+                    aria-label="새 프로젝트 이름"
+                    placeholder="새 프로젝트 이름"
+                    value={finding.name}
+                    readOnly={pending}
+                    onChange={(e) => find({ ...finding, name: e.target.value })}
+                    onKeyDown={(e) => enter(e) && create(finding.name)}
+                  />
+                </>
+              )}
+              <footer>
                 <button
                   className="quiet"
                   disabled={pending}
-                  onClick={() =>
-                    find({
-                      phase: "new",
-                      name: topic.trim().split(/\s+/).slice(0, 4).join(" "),
-                      reason: "",
-                    })
-                  }
+                  onClick={cancelFinding}
                 >
-                  새 프로젝트로 만들기
+                  취소
                 </button>
-              </>
-            )}
-            {finding.phase === "new" && (
-              <button
-                className={tone("project")}
-                disabled={pending || !finding.name.trim()}
-                onClick={() =>
-                  useProject({ kind: "new", name: finding.name.trim() })
-                }
-              >
-                만들기
-              </button>
-            )}
-            <button
-              className="quiet"
-              disabled={pending}
-              onClick={cancelFinding}
-            >
-              취소
-            </button>
-          </footer>
+                {finding.phase === "confirm" && (
+                  <>
+                    <button disabled={pending} onClick={propose}>
+                      새 프로젝트로 만들기
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={pending}
+                      onClick={() =>
+                        useProject({
+                          kind: "project",
+                          id: finding.suggestion.project.id,
+                        })
+                      }
+                    >
+                      이 프로젝트로
+                    </button>
+                  </>
+                )}
+                {finding.phase === "new" && (
+                  <button
+                    className="primary"
+                    disabled={pending || !finding.name.trim()}
+                    onClick={() => create(finding.name)}
+                  >
+                    만들기
+                  </button>
+                )}
+              </footer>
+            </div>
+          )}
         </div>
       )}
     </div>

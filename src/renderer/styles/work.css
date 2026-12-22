@@ -1,0 +1,180 @@
+/* Hangul fills the two terminal cells it is given. Without this it is drawn
+   at the Latin size, with a gap after every syllable. */
+@font-face {
+  font-family: "Hangul Cells";
+  src: local("AppleSDGothicNeo-Regular"), local("Apple SD Gothic Neo");
+  size-adjust: 118%;
+  unicode-range: U+1100-11FF, U+3130-318F, U+AC00-D7A3;
+}
+.goalbar {
+  container: goalbar / inline-size;
+  /* A container is painted as one layer: keep the terms above the terminal. */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+.goalbar > div {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.goalbar :is(strong, .status) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goalbar .status[data-mood="attention"] {
+  color: var(--ask);
+  font-weight: 600;
+}
+.goalbar > button,
+.terms summary {
+  flex: none;
+  min-height: 30px;
+  font-size: 13px;
+}
+.terms {
+  position: relative;
+  flex: none;
+}
+.terms summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 8px;
+  list-style: none;
+  color: var(--ink-2);
+  font-weight: 560;
+  cursor: pointer;
+}
+.terms summary:hover,
+.terms[open] summary {
+  background: var(--hover);
+}
+.terms > div {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(440px, 60vw);
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sheet);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  user-select: text;
+}
+.terms h3 {
+  margin: 14px 0 4px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.terms h3:first-child {
+  margin-top: 0;
+}
+.terms li {
+  padding-left: 14px;
+  text-indent: -14px;
+}
+.terms li::before {
+  content: "–";
+  display: inline-block;
+  width: 14px;
+  text-indent: 0;
+  color: var(--ink-3);
+}
+.terms code {
+  display: block;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--well);
+}
+/* How much of the unattended budget is used. */
+.meter {
+  padding: 0 10px;
+}
+.meter span {
+  display: flex;
+  gap: 2px;
+}
+.meter i {
+  width: 5px;
+  height: 12px;
+  border-radius: 1.5px;
+  background: color-mix(in oklab, var(--ink-3), transparent 65%);
+}
+.meter i[data-on] {
+  background: var(--accent);
+}
+.meter[aria-pressed="false"] {
+  background: transparent;
+  color: var(--ink-3);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.work {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.screen {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 6px 6px 16px;
+  background: var(--screen);
+}
+.screen > div {
+  height: 100%;
+  overflow: hidden;
+}
+.prompt {
+  container: prompt / inline-size;
+  flex: none;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+.prompt .chips {
+  margin-bottom: 8px;
+}
+.prompt > input {
+  background: var(--sheet);
+  padding: 9px 12px;
+}
+.prompt footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.prompt .commands {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.prompt footer > button {
+  flex: none;
+}
+/* The space left beside the sidebar decides, not the window. */
+@container goalbar (max-width: 760px) {
+  .terms summary span {
+    display: none;
+  }
+}
+@container prompt (max-width: 700px) {
+  .prompt .commands button {
+    padding-inline: 6px;
+  }
+}

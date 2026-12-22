@@ -1,3 +1,4 @@
+import { log } from "./log";
 import { test, expect } from "vitest";
 import { Memory } from "../src/main/memory";
 import { appendFileSync, mkdtempSync, readdirSync } from "node:fs";
@@ -15,8 +16,8 @@ test("project history survives restart, new work, and provider switch", () => {
   expect(b.handoff()).toContain("try again");
   b.start("second job");
   expect(b.handoff()).toContain("use local storage");
-  expect(b.history()).toContain("test failed");
-  expect(new Memory(dir, "repo2").history()).not.toContain("login");
+  expect(log(b)).toContain("test failed");
+  expect(log(new Memory(dir, "repo2"))).not.toContain("login");
 });
 test("keep explicit decisions and current instructions through long outputs", () => {
   const a = new Memory(mkdtempSync(tmpdir() + "/molt-"), "project");
@@ -42,7 +43,7 @@ test("a corrupt history line does not lose the rest", () => {
   expect(b.goal).toBe("first goal");
   expect(b.handoff()).toContain("keep this");
   b.record("progress", "after repair");
-  expect(new Memory(dir, "repo").history()).toContain("after repair");
+  expect(log(new Memory(dir, "repo"))).toContain("after repair");
 });
 
 test("a structured finished row marks the task done until an instruction reopens it", () => {

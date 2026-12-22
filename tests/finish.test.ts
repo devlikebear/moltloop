@@ -1,3 +1,4 @@
+import { log } from "./log";
 import { test, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
@@ -353,7 +354,7 @@ test("DONE with a policy is finished only after the wrap-up", async () => {
   expect(s.memory.finished).toBe("완료 · 로컬 병합 · 정리 완료");
   expect(readFileSync(join(root, "g.txt"), "utf8")).toBe("g\n");
   expect(existsSync(ws.path)).toBe(false);
-  expect(s.memory.history()).toContain("마무리 확인 통과");
+  expect(log(s.memory)).toContain("마무리 확인 통과");
 });
 
 test("a failed clean-up leaves the goal unfinished for the person", async () => {

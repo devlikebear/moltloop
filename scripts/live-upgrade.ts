@@ -39,6 +39,10 @@ const events = () => {
 try {
   const first = await app.firstWindow();
   first.setDefaultTimeout(30000);
+  // Quitting with a session running asks first: answer "quit".
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 0;
+  });
   await first.getByText("빌드 " + before.slice(0, 8)).waitFor();
   await first
     .locator(".composer textarea")
@@ -51,7 +55,7 @@ try {
     .fill("The reply is exactly DONE: FIRST-SESSION.");
   await first.getByText(/새 목표 시작/).click();
   await first
-    .locator(".work nav")
+    .locator(".goalbar")
     .getByText("검증 결과 검토", { exact: false })
     .waitFor({ timeout: 65000 });
   await first
@@ -74,10 +78,10 @@ try {
   await second.getByText(/즉시 전송/).click();
   await second.getByRole("button", { name: "기억 보기" }).click();
   await second
-    .locator("pre")
-    .filter({ hasText: /progress · .*SECOND-SESSION.*FIRST-SESSION/ })
+    .locator('.timeline li[data-kind="progress"]')
+    .filter({ hasText: /SECOND-SESSION.*FIRST-SESSION/ })
     .waitFor({ timeout: 60000 });
-  await second.getByRole("button", { name: /닫기.*×/ }).click();
+  await second.getByRole("button", { name: "닫기", exact: true }).click();
   await second.getByRole("button", { name: "동작 확인 완료" }).click();
   await second.getByText("사용 창 확인 완료").waitFor();
   const log = events();

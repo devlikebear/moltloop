@@ -1,3 +1,4 @@
+import { log } from "./log";
 import { test, expect, vi, afterEach } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -140,7 +141,7 @@ test("DONE is accepted only after the agreed checks pass", async () => {
   expect(await pending).toEqual({});
   expect(s.running).toBe(false);
   expect(s.status).toBe("완료 · 검증 명령 통과");
-  expect(s.memory.history()).toContain("검증 통과");
+  expect(log(s.memory)).toContain("검증 통과");
 });
 
 test("a failing check sends Claude back to work with the failure", async () => {
@@ -154,7 +155,7 @@ test("a failing check sends Claude back to work with the failure", async () => {
   expect(s.count).toBe(1);
   expect(s.running).toBe(true);
   expect(s.status).toContain("검증 실패 · 수정 지시 1/");
-  expect(s.memory.history()).toContain("검증 실패");
+  expect(log(s.memory)).toContain("검증 실패");
   // At the unattended limit it waits for the person instead.
   s.count = LIMIT;
   expect(await s.hook({ event: "Stop", last: "DONE: again" })).toEqual({});

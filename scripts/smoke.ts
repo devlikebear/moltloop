@@ -95,10 +95,14 @@ try {
   p.on("console", (m) => console.log(m.text().slice(0, 200)));
   p.on("pageerror", (e) => console.log(e.message));
   p.setDefaultTimeout(live ? 90000 : 8000);
-  // Lane tabs repeat each session's status; assert against the shown lane.
-  const view = p.locator("main > :not(.lanes)");
+  // The sidebar repeats each session's status; assert against the shown lane.
+  const view = p.locator("main");
   const click = (s: string) =>
     p.getByRole("button", { name: s }).first().click();
+  // Quitting with a session running asks first: answer "quit".
+  await instance.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 0;
+  });
   // The stage indicator marks exactly one current stage, and each stage
   // screen offers exactly one primary action.
   const stage = async (label: string) => {
@@ -106,9 +110,19 @@ try {
       .locator('.steps li[aria-current="step"]', { hasText: label })
       .waitFor();
     assert.equal(await p.locator('.steps li[aria-current="step"]').count(), 1);
-    const scope = label === "실행 중" ? ".work" : "main > section";
-    assert.equal(await p.locator(scope + " .primary").count(), 1, label);
+    assert.equal(await p.locator("main .primary").count(), 1, label);
   };
+  // A running goal shows its own bar instead of the stages.
+  const working = async () => {
+    await p.locator(".goalbar").waitFor();
+    assert.equal(await p.locator("main .primary").count(), 1);
+    // The whole terminal is visible: its last row ends inside its box.
+    const [screen, rows] = await Promise.all(
+      [".screen", ".xterm-rows"].map((x) => p.locator(x).boundingBox()),
+    );
+    assert.ok(rows!.y + rows!.height <= screen!.y + screen!.height + 1);
+  };
+  const ended = () => view.locator("article.last").waitFor();
   // The goal box and its start button, and the reply box while refining,
   // stay inside the window however long the terms and conversation get.
   const inView = async () => {
@@ -136,7 +150,7 @@ try {
       },
       [shot, spec],
     );
-    await stage("목표 입력");
+    await stage("목표");
     // Shift+Enter breaks the line; it does not send.
     await p.locator(".composer textarea").fill("smoke");
     await p.locator(".composer textarea").press("Shift+Enter");
@@ -151,11 +165,11 @@ try {
     await terms.nth(1).fill("test -f context.txt");
     await stage("조건 합의");
     // Keyboard focus is visible on buttons and inputs.
-    await p.getByRole("button", { name: "＋ 첨부" }).focus();
+    await p.getByRole("button", { name: "파일 첨부" }).focus();
     await p.keyboard.press("Shift+Tab");
     await p.keyboard.press("Tab");
     for (const el of [
-      p.getByRole("button", { name: "＋ 첨부" }),
+      p.getByRole("button", { name: "파일 첨부" }),
       terms.nth(0),
     ]) {
       await el.focus();
@@ -165,7 +179,7 @@ try {
       });
       assert.ok(ring, "no focus ring on " + el);
     }
-    await click("＋ 첨부");
+    await click("파일 첨부");
     await p.locator(".chips li").nth(1).waitFor();
     // Paste a clipboard image that has no file path.
     await p.locator(".composer textarea").evaluate((el) => {
@@ -219,8 +233,13 @@ try {
     // Enter in the goal box starts the goal once its terms are agreed.
     await p.locator(".composer textarea").press("Enter");
     await view.getByText(/후속 지시/).waitFor();
-    await stage("실행 중");
+    await working();
     await view.getByText("완료 조건 1 · 검증 명령 1").waitFor();
+    // The agreed terms open over the terminal and close on a click outside.
+    await p.locator(".terms summary").click();
+    await p.locator(".terms li", { hasText: "smoke criterion" }).waitFor();
+    await p.locator(".screen").click({ position: { x: 20, y: 200 } });
+    await p.locator(".terms[open]").waitFor({ state: "detached" });
     const context = readFileSync(join(dir, "context.txt"), "utf8");
     assert.ok(context.includes("- smoke criterion"), context);
     assert.ok(context.includes("- test -f context.txt"), context);
@@ -233,14 +252,14 @@ try {
     // then move it to another folder before starting.
     const second = join(dir, "second");
     mkdirSync(second);
-    await click("＋ 병렬 작업");
+    await click("새 병렬 작업");
     await p.locator(".lane[data-current]", { hasText: / 2/ }).waitFor();
     assert.equal(await p.locator(".lane").count(), 2);
     // Refine the goal with Claude before starting it.
     const box = p.locator(".composer textarea");
     assert.equal(await box.inputValue(), "");
     await box.fill("rough idea");
-    await stage("목표 입력");
+    await stage("목표");
     await click("AI와 구체화");
     await p.getByText("question 1?").waitFor();
     await stage("구체화");
@@ -287,7 +306,8 @@ try {
     await instance.evaluate(({ dialog }, path) => {
       dialog.showOpenDialogSync = (() => [path]) as any;
     }, second);
-    await p.locator(".composer .where").click();
+    await click("바꾸기");
+    await click("다른 폴더…");
     await p.locator(".lane[data-current]", { hasText: "second" }).waitFor();
     assert.equal(await p.locator(".lane").count(), 2);
     assert.equal(await box.inputValue(), "smoke goal parallel refined");
@@ -296,7 +316,7 @@ try {
       "refined criterion",
     );
     await stage("조건 합의");
-    await click("새 목표");
+    await click("새 목표 시작");
     await p.locator(".refine").waitFor({ state: "detached" });
     await view.getByText(/후속 지시/).waitFor();
     assert.equal(await p.locator(".lane[data-active]").count(), 2);
@@ -327,7 +347,7 @@ try {
       [shot, spec],
     );
     await p.getByPlaceholder(/추가 지시/).fill("check");
-    await p.getByRole("button", { name: "＋", exact: true }).click();
+    await p.getByRole("button", { name: "파일 첨부" }).click();
     await p.locator(".chips li").nth(1).waitFor();
     await click("즉시 전송");
     await view
@@ -356,22 +376,22 @@ try {
       .locator(".lane button[aria-pressed]", { hasText: "second" })
       .click();
     await p.locator(".lane[data-current]", { hasText: "second" }).waitFor();
-    await click("종료");
-    await view.getByText(/이전 작업/).waitFor();
+    await p.getByRole("button", { name: "종료", exact: true }).click();
+    await ended();
     await click("second 작업 창 닫기");
     await p
       .locator(".lane", { hasText: "second" })
       .waitFor({ state: "detached" });
     assert.equal(await p.locator(".lane").count(), 1);
-    await click("종료");
-    await view.getByText(/이전 작업/).waitFor();
+    await p.getByRole("button", { name: "종료", exact: true }).click();
+    await ended();
     await click("기억 보기");
     await p
-      .locator("pre")
-      .getByText(/verified smoke goal/)
-      .or(p.locator("pre").filter({ hasText: "verified smoke goal" }))
+      .locator(".timeline li", { hasText: "verified smoke goal" })
       .first()
       .waitFor();
+    // Stored formats are put into words.
+    await p.getByText("완료 조건 1 · 검증 명령 1", { exact: true }).waitFor();
     // Esc closes the drawer.
     await p.keyboard.press("Escape");
     await p.locator(".drawer").waitFor({ state: "detached" });
@@ -382,20 +402,20 @@ try {
       valid = readFileSync(rules, "utf8");
     writeFileSync(rules, "export const broken: Missing = 1;");
     await click("이어서 실행");
-    await p.locator("aside", { hasText: "Error" }).waitFor();
+    await p.locator(".notice", { hasText: "Missing" }).waitFor();
     await p.reload();
-    await p.locator("aside", { hasText: "Error" }).waitFor();
+    await p.locator(".notice", { hasText: "Missing" }).waitFor();
     assert.equal(await p.locator(".lane[data-active]").count(), 0);
     writeFileSync(rules, valid);
     await click("이어서 실행");
     await view.getByText(/후속 지시/).waitFor();
-    await click("종료");
-    await view.getByText(/이전 작업/).waitFor();
+    await p.getByRole("button", { name: "종료", exact: true }).click();
+    await ended();
   }
   await click("정책 실험");
   await click("Claude로 개선");
   await click("로컬에 적용");
-  await view.getByText(/적용 완료/).waitFor();
+  await p.locator(".score", { hasText: "적용 완료" }).waitFor();
   assert.match(
     readFileSync(join(dir, "src/policy/retry.ts"), "utf8"),
     /replan/,
@@ -405,7 +425,7 @@ try {
   await click("검증만 실행");
   await p.getByText("4/4", { exact: true }).waitFor();
   await click("되돌리기");
-  await view.getByText(/복원 완료/).waitFor();
+  await p.locator(".score", { hasText: "복원 완료" }).waitFor();
   assert.equal(
     readFileSync(join(dir, "src/policy/retry.ts"), "utf8"),
     readFileSync("fixtures/initial.txt", "utf8"),
@@ -432,7 +452,7 @@ if (!live) {
     await p
       .locator('.steps li[aria-current="step"]', { hasText: label })
       .waitFor();
-    assert.equal(await p.locator("main > section .primary").count(), 1);
+    assert.equal(await p.locator("main .primary").count(), 1);
   };
   // Finder also gives only launchd's PATH; the login shell's startup files add
   // the folder with the stand-in claude.
@@ -461,7 +481,7 @@ exec /bin/sh -c "$c"
       const p = await finder.firstWindow();
       p.setDefaultTimeout(8000);
       if (first) {
-        await stage(p, "프로젝트 선택");
+        await stage(p, "프로젝트");
         assert.equal(await p.locator(".composer").count(), 0);
         // Claude suggests a project from the goal; nothing is created or
         // chosen until the person confirms.
@@ -469,7 +489,7 @@ exec /bin/sh -c "$c"
         await p.getByLabel("어떤 작업인가요?").fill("rough idea");
         await p.getByRole("button", { name: /Claude 추천/ }).click();
         await p.getByText(/no fit/).waitFor();
-        await stage(p, "프로젝트 선택");
+        await stage(p, "프로젝트");
         assert.equal(
           await p.getByLabel("새 프로젝트 이름").inputValue(),
           "smoke new",
@@ -482,11 +502,11 @@ exec /bin/sh -c "$c"
         await p.screenshot({ path: join(dir, "project.png") });
         await p.getByRole("button", { name: "취소", exact: true }).click();
         assert.ok(!existsSync(join(dir, "moltloop-projects")));
-        await stage(p, "프로젝트 선택");
+        await stage(p, "프로젝트");
         // Confirmed: a new git project is made, chosen, and gets the goal.
         await p.getByRole("button", { name: /Claude 추천/ }).click();
         await p.getByRole("button", { name: "만들기", exact: true }).click();
-        await stage(p, "목표 입력");
+        await stage(p, "목표");
         await p.locator(".project", { hasText: "smoke-new" }).waitFor();
         assert.ok(existsSync(join(created, ".git")));
         assert.equal(
@@ -507,17 +527,19 @@ exec /bin/sh -c "$c"
         await finder.evaluate(({ dialog }, path) => {
           dialog.showOpenDialogSync = (() => [path]) as any;
         }, project);
+        await p.getByRole("button", { name: "바꾸기" }).click();
         await p.getByRole("button", { name: "다른 폴더…" }).click();
       }
-      await stage(p, "목표 입력");
+      await stage(p, "목표");
       await p.locator(".project", { hasText: "finder project" }).waitFor();
       if (!first) {
         // A known project fits: Claude names it, and confirming keeps it
         // chosen and fills the composer.
+        await p.getByRole("button", { name: "바꾸기" }).click();
         await p.getByLabel("어떤 작업인가요?").fill("finder follow-up");
         await p.getByRole("button", { name: /Claude 추천/ }).click();
         await p.getByText(/same place/).waitFor();
-        await stage(p, "목표 입력");
+        await stage(p, "목표");
         await p.getByRole("button", { name: "이 프로젝트로" }).click();
         await p
           .locator(".composer textarea", { hasText: "finder follow-up" })
@@ -530,20 +552,22 @@ exec /bin/sh -c "$c"
         // Relaunched, switched to another project and back: the goal saved
         // by the previous launch resumes in its own folder.
         const recent = p.getByLabel("최근 프로젝트");
+        await p.getByRole("button", { name: "바꾸기" }).click();
         await recent.getByRole("button", { name: "smoke-new" }).click();
         await p.locator(".project .name", { hasText: "smoke-new" }).waitFor();
         assert.equal(
           await p.getByRole("button", { name: /이어서 실행/ }).count(),
           0,
         );
+        await p.getByRole("button", { name: "바꾸기" }).click();
         await recent.getByRole("button", { name: "finder project" }).click();
         await p
-          .locator("main > section article", { hasText: "smoke goal finder" })
+          .locator("main article", { hasText: "smoke goal finder" })
           .waitFor();
         writeFileSync(join(project, "context.txt"), "");
         await p.getByRole("button", { name: /이어서 실행/ }).click();
         await p
-          .locator("main > :not(.lanes)")
+          .locator("main")
           .getByText(/후속 지시/)
           .waitFor();
         assert.match(
@@ -555,11 +579,8 @@ exec /bin/sh -c "$c"
           /Current goal:\nsmoke goal finder/,
         );
         await p.screenshot({ path: join(dir, "resume.png") });
-        await p.getByRole("button", { name: "종료" }).click();
-        await p
-          .getByText(/이전 작업/)
-          .first()
-          .waitFor();
+        await p.getByRole("button", { name: "종료", exact: true }).click();
+        await p.locator("article.last").waitFor();
       }
       await p.locator(".composer textarea").waitFor();
       if (first) {
@@ -569,18 +590,15 @@ exec /bin/sh -c "$c"
         await p.locator(".contract textarea").nth(0).fill("finder criterion");
         await p.getByRole("button", { name: /새 목표 시작/ }).click();
         await p
-          .locator("main > :not(.lanes)")
+          .locator("main")
           .getByText(/후속 지시/)
           .waitFor();
         assert.match(
           readFileSync(join(project, "context.txt"), "utf8"),
           /smoke goal finder/,
         );
-        await p.getByRole("button", { name: "종료" }).click();
-        await p
-          .getByText(/이전 작업/)
-          .first()
-          .waitFor();
+        await p.getByRole("button", { name: "종료", exact: true }).click();
+        await p.locator("article.last").waitFor();
       }
     } finally {
       await finder.close();
@@ -635,7 +653,7 @@ if (!live) {
     assert.equal(await consent.count(), 0);
     assert.ok(await start.isEnabled());
     await start.click();
-    await p.getByText(/✓ 완료 · 로컬 병합 · 정리 완료/).waitFor();
+    await p.locator("main article", { hasText: "완료 · 로컬 병합 · 정리 완료" }).waitFor();
     const first = JSON.parse(readFileSync(join(out, "first.json"), "utf8"));
     assert.equal(first.decision, "block");
     assert.match(first.reason, /Uncommitted[\s\S]*feature\.txt/);

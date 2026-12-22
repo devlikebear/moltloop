@@ -3,6 +3,9 @@ import type {
   ActName,
   AppState,
   Draft,
+  HistoryEntry,
+  MenuCommand,
+  Output,
   ProjectChoice,
   ProjectList,
   ProjectSuggestion,
@@ -25,17 +28,15 @@ function project(
 function project(action: string, scope: string, payload?: unknown) {
   return ipcRenderer.invoke("project", action, scope, payload);
 }
-function listen(name: "output", callback: (data: string) => void): () => void;
-function listen(name: "state", callback: (data: AppState) => void): () => void;
-function listen(
-  name: "output" | "state",
-  callback: ((data: string) => void) | ((data: AppState) => void),
+// The payload main sends on each channel.
+type Events = { output: Output; state: AppState; menu: MenuCommand };
+const CHANNELS: (keyof Events)[] = ["output", "state", "menu"];
+function listen<K extends keyof Events>(
+  name: K,
+  callback: (data: Events[K]) => void,
 ) {
-  if (name !== "output" && name !== "state") throw Error("unknown event");
-  // The overloads pair each channel with its payload; main sends exactly
-  // that payload on that channel.
-  const deliver = callback as (data: unknown) => void;
-  const handler = (_: unknown, data: unknown) => deliver(data);
+  if (!CHANNELS.includes(name)) throw Error("unknown event");
+  const handler = (_: unknown, data: Events[K]) => callback(data);
   ipcRenderer.on(name, handler);
   return () => void ipcRenderer.removeListener(name, handler);
 }
@@ -64,6 +65,8 @@ const api = {
   ): Promise<RefineResult> =>
     ipcRenderer.invoke("refine", scope, chat, draft, files, terms),
   refineCancel: () => ipcRenderer.send("refine-cancel"),
+  history: (scope: string): Promise<HistoryEntry[]> =>
+    ipcRenderer.invoke("history", scope),
   project,
   projectCancel: () => ipcRenderer.send("project-cancel"),
   paste: async (file: File): Promise<string> =>

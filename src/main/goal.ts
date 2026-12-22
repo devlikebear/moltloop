@@ -1,6 +1,5 @@
-// Consecutive unattended steps (Stop continuations, accepted suggestions,
-// error retries) allowed before Moltloop waits for a person again.
-export const LIMIT = 5;
+import { LIMIT } from "../shared";
+export { LIMIT };
 export function next(
   text: string,
   auto: boolean,

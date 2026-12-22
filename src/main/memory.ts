@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { contract, type Contract } from "../shared";
+import { contract, type Contract, type HistoryEntry } from "../shared";
 import { parseJSONL } from "./fs";
 import { terms as wrapUp, type Workspace } from "./finish";
 type Kind =
@@ -19,18 +19,34 @@ type Kind =
 type Entry = { time: string; task: number; kind: Kind; text: string };
 // Histories written before "finished" rows existed tell a completion only by
 // the text of their last state row. Kept so those goals still read as done.
-function legacyFinished(rows: Entry[]) {
-  const last = rows.findLast(
-    (r) => r.kind === "state" || r.kind === "instruction",
-  );
+function legacyFinished(last?: Entry) {
   if (last?.kind !== "state" || !/^(완료|검증 결과 검토)/.test(last.text))
     return "";
   return last.text.replace(/ · (추천|자동 진행 한도).*$/, "");
 }
+const NO_TERMS: Contract = { criteria: [], checks: [], allow: [] };
+const parse = <T>(text: string, read: (value: unknown) => T, fallback: T) => {
+  try {
+    return read(JSON.parse(text));
+  } catch {
+    return fallback;
+  }
+};
 export class Memory {
   private path: string;
   private rows: Entry[] = [];
   task = 0;
+  // Read on every status change, so they are kept up to date as rows arrive
+  // instead of being searched for in the whole history each time.
+  // The latest goal of the project.
+  goal = "";
+  // The current task's git worktree, when it was started with a finish policy.
+  workspace?: Workspace;
+  // The completion and verification conditions agreed for the current task.
+  contract = NO_TERMS;
+  // The last rows that decide whether the current task is finished.
+  private outcome?: Entry;
+  private legacy?: Entry;
   // slot: a further lane in the same folder keeps its own record.
   constructor(dir: string, root: string, slot = 0) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -53,9 +69,35 @@ export class Memory {
           typeof r.time === "string",
       );
     this.task = this.rows.at(-1)?.task ?? 0;
+    for (const row of this.rows) this.apply(row);
+  }
+  private apply(row: Entry) {
+    if (row.kind === "goal") this.goal = row.text;
+    if (row.task !== this.task) return;
+    switch (row.kind) {
+      case "contract":
+        this.contract = parse(row.text, contract, NO_TERMS);
+        break;
+      case "workspace":
+        this.workspace = parse(row.text, (v) => v as Workspace, undefined);
+        break;
+      case "finished":
+        this.outcome = row;
+        break;
+      case "instruction":
+        // Reopens a finished task.
+        if (this.outcome) this.outcome = row;
+        this.legacy = row;
+        break;
+      case "state":
+        this.legacy = row;
+        break;
+    }
   }
   start(goal: string, agreed?: Contract, workspace?: Workspace) {
     this.task++;
+    this.contract = NO_TERMS;
+    this.workspace = this.outcome = this.legacy = undefined;
     this.record("goal", goal);
     if (
       agreed &&
@@ -66,30 +108,6 @@ export class Memory {
     )
       this.record("contract", JSON.stringify(agreed));
     if (workspace) this.record("workspace", JSON.stringify(workspace));
-  }
-  // The current task's git worktree, when it was started with a finish policy.
-  get workspace(): Workspace | undefined {
-    const row = this.rows.findLast(
-      (r) => r.kind === "workspace" && r.task === this.task,
-    );
-    if (!row) return undefined;
-    try {
-      return JSON.parse(row.text) as Workspace;
-    } catch {
-      return undefined;
-    }
-  }
-  // The completion and verification conditions agreed for the current task.
-  get contract(): Contract {
-    const row = this.rows.findLast(
-      (r) => r.kind === "contract" && r.task === this.task,
-    );
-    if (!row) return { criteria: [], checks: [], allow: [] };
-    try {
-      return contract(JSON.parse(row.text));
-    } catch {
-      return { criteria: [], checks: [], allow: [] };
-    }
   }
   terms() {
     const { criteria, checks, allow, finish } = this.contract;
@@ -124,9 +142,7 @@ export class Memory {
     };
     appendFileSync(this.path, JSON.stringify(row) + "\n", { mode: 0o600 });
     this.rows.push(row);
-  }
-  get goal() {
-    return this.rows.findLast((r) => r.kind === "goal")?.text ?? "";
+    this.apply(row);
   }
   // The current task reached its end; summary says how ("완료 · 검증 명령
   // 통과", for instance).
@@ -136,22 +152,14 @@ export class Memory {
   // How the current task ended. Empty while work remains, or when a later
   // instruction reopened it.
   get finished() {
-    const rows = this.rows.filter((r) => r.task === this.task);
-    if (rows.some((r) => r.kind === "finished")) {
-      const last = rows.findLast(
-        (r) => r.kind === "finished" || r.kind === "instruction",
-      );
-      return last?.kind === "finished" ? last.text : "";
-    }
-    return legacyFinished(rows);
+    if (!this.outcome) return legacyFinished(this.legacy);
+    return this.outcome.kind === "finished" ? this.outcome.text : "";
   }
-  history() {
+  // The newest entries, oldest first, for display.
+  timeline(limit = 600): HistoryEntry[] {
     return this.rows
-      .map(
-        (r) =>
-          r.time.slice(0, 19) + " #" + r.task + " " + r.kind + " · " + r.text,
-      )
-      .join("\n");
+      .slice(-limit)
+      .map((r) => ({ ...r, text: r.text.slice(0, 4000) }));
   }
   handoff() {
     const section = (rows: Entry[], size: number) =>

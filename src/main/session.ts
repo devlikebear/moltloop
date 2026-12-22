@@ -17,9 +17,11 @@ import {
   type Report,
   type Workspace,
 } from "./finish";
-import type { Finish } from "../shared";
+import type { Finish, Mood } from "../shared";
 // Status suffix while Claude Code's suggested next prompt is being offered.
 const AWAITING = " · 추천 프롬프트 대기";
+const STARTING = "시작 중 · 터미널 확인";
+const BACKGROUND = "백그라운드 작업 대기";
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
@@ -234,6 +236,45 @@ export class Session {
   running = false;
   sending = false;
   reason = "";
+  // An unattended step is scheduled: a suggested prompt or a retry.
+  get scheduled() {
+    return !!this.pending;
+  }
+  get mood(): Mood {
+    if (this.waiting && this.status === STARTING) return "starting";
+    if (this.waiting || this.reason) return "attention";
+    if (
+      this.running ||
+      this.pending?.kind === "retry" ||
+      this.status === BACKGROUND
+    )
+      return "working";
+    if (this.memory.finished) return "done";
+    if (this.pty) return "input";
+    return this.memory.goal ? "paused" : "ready";
+  }
+  // The person ends the session. It can be resumed later.
+  stop() {
+    this.auto = false;
+    this.reason = "";
+    this.halt();
+    this.pty?.kill();
+  }
+  async toggleAuto() {
+    if (this.auto) this.cancel();
+    else {
+      await this.send(
+        "Continue the current goal and verify remaining work.",
+        false,
+      );
+      this.count = 0;
+    }
+    this.auto = !this.auto;
+  }
+  toggleSuggest() {
+    this.suggest = !this.suggest;
+    if (!this.suggest) this.cancel();
+  }
   // ended: the goal finished by its wrap-up policy and the session closed.
   onBoundary?: (ended?: boolean) => void;
   // Time for the Stop hook's answer to reach Claude Code before a finished
@@ -299,7 +340,7 @@ export class Session {
       case "PostToolUse":
         this.waiting = false;
         this.failure = undefined;
-        this.status = "완료 · " + e.tool;
+        this.status = "작업 중 · " + e.tool;
         this.memory.record("tool", e.tool ?? "?");
         break;
       case "PermissionRequest":
@@ -331,8 +372,10 @@ export class Session {
         this.memory.record("state", "API 오류 · " + error);
         const attempt =
           this.failure?.error === error ? this.failure.attempt + 1 : 0;
-        if (!this.retry({ error, attempt }))
+        if (!this.retry({ error, attempt })) {
           this.status = "중단 · 확인 필요 (" + error + ")";
+          this.reason = "API 오류로 중단됐습니다 (" + error + ")";
+        }
         break;
       }
       case "Stop": {
@@ -345,7 +388,7 @@ export class Session {
         if (last) this.memory.record("progress", last);
         const action = next(last, this.auto, this.count, e.background);
         if (action === "background") {
-          this.status = "백그라운드 작업 대기";
+          this.status = BACKGROUND;
         } else if (action === "continue") {
           this.running = true;
           this.count++;
@@ -597,7 +640,7 @@ export class Session {
     this.dirty = false;
     this.interrupted = false;
     this.failure = undefined;
-    this.status = "시작 중 · 터미널 확인";
+    this.status = STARTING;
     this.waiting = true;
     this.reason = "";
     this.running = false;
@@ -636,7 +679,9 @@ export class Session {
         owner.running = false;
         owner.waiting = false;
         owner.pty = undefined;
-        owner.status = "세션 종료 · 이어가기 가능";
+        owner.status = owner.memory.finished
+          ? "완료 · 세션 종료"
+          : "세션 종료 · 이어가기 가능";
         owner.refresh();
       });
     } catch (err) {

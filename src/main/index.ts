@@ -1,21 +1,31 @@
-import { app, type BrowserWindow } from "electron";
-import { join } from "node:path";
+import { app, Notification, type BrowserWindow } from "electron";
+import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { realpathSync, existsSync, appendFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { background } from "./background";
 import { Memory } from "./memory";
 import { Session } from "./session";
 import { Lanes } from "./lanes";
 import { recent, remember, usable } from "./recent";
-import { snapshot, checkpoint, readJSON, validate } from "./update";
+import { snapshot, checkpoint, validate } from "./update";
+import { Drafts } from "./drafts";
+import { Outbox, Scrollback } from "./scrollback";
+import { Notices } from "./notice";
+import { installMenu } from "./menu";
+import type { Workspace } from "./finish";
 import { fingerprint } from "./build-id";
 import {
   scopeKey,
-  written,
+  stripAttached,
   type AppState,
+  type Contract,
   type Draft,
   type LaneSummary,
+  type MenuCommand,
+  type Mood,
+  type Output,
 } from "../shared";
 import type * as Desktop from "./desktop";
 type View = ReturnType<typeof Desktop.open>;
@@ -67,7 +77,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     store,
     "loop-" + createHash("sha256").update(home).digest("hex").slice(0, 16),
   );
-  const drafts = readJSON<Record<string, Draft>>(prefix + ".json", {});
+  const drafts = new Drafts(prefix + ".json");
+  const notices = new Notices();
   const factories = saved?.factories ?? new Map<View, Manager>();
   const versions = saved?.versions ?? new Map<View, Record<string, string>>();
   let epoch = saved?.epoch ?? 0;
@@ -92,6 +103,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       rmSync(path, { recursive: true, force: true, maxRetries: 2 });
   }
   let autoCheck = saved?.autoCheck ?? true;
+  const send = (channel: string, value: unknown) => {
+    if (active && !active.win.isDestroyed())
+      active.win.webContents.send(channel, value);
+  };
+  const outbox = new Outbox((text) =>
+    send("output", { epoch, text } satisfies Output),
+  );
   // One lane per goal; several may share a folder. Every lane owns a Claude
   // Code PTY that keeps running while another lane is shown; only the shown
   // lane streams to the window.
@@ -99,7 +117,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     const lane = {
       root,
       slot,
-      buffer: "",
+      buffer: new Scrollback(),
       session: undefined as unknown as Session,
       get pty() {
         return lane.session.pty;
@@ -115,9 +133,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       },
     };
     const task = new Session(new Memory(store, root, slot), refresh, (s) => {
-      lane.buffer = (lane.buffer + s).slice(-200000);
-      if (lanes?.current === lane && active && !active.win.isDestroyed())
-        active.win.webContents.send("output", s);
+      lane.buffer.push(s);
+      if (lanes?.current === lane) outbox.push(s);
     });
     lane.session = task;
     // ended: a goal finished by its wrap-up policy closed its session; its
@@ -154,7 +171,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   if (saved)
     for (const entry of saved.list) {
       const lane = lanes.list.find((l) => l.id === entry.id)!;
-      lane.buffer = entry.buffer;
+      lane.buffer = new Scrollback(entry.buffer);
       lane.session.adopt(entry.session);
     }
   function transfer(to: View, backup?: View): Host {
@@ -177,7 +194,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         id,
         root,
         slot,
-        buffer,
+        buffer: buffer.text(),
         session,
       })),
     });
@@ -217,11 +234,15 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       id: l.id,
       root: l.root,
       slot: l.slot,
+      goal: stripAttached(
+        (!l.pty && drafts.get(keyOf(l))?.goal.trim()) || l.session.memory.goal,
+      ).slice(0, 200),
       status: l.session.status,
+      mood: l.session.mood,
       active: !!l.pty,
-      attention: l.waiting || !!l.session.reason,
       current: l === lanes.current,
     }));
+    announce(list);
     for (const view of [active, preview]) {
       if (!view || view.win.isDestroyed()) continue;
       const reviewing = view === preview;
@@ -233,12 +254,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         shared: lanes.list.some((l) => l !== lanes.current && l.root === root),
         user: homedir(),
         lanes: list,
-        replay: replaying ? buffer : undefined,
+        replay: replaying ? buffer.text() : undefined,
         scope: scope(),
         epoch,
-        draft: drafts[scope()],
+        draft: drafts.get(scope()),
         home: root === home,
         status: session.status,
+        mood: session.mood,
         reason: session.reason,
         active: !!session.pty,
         auto: session.auto,
@@ -247,7 +269,6 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         goal: session.memory.goal,
         finished: session.memory.finished,
         contract: session.memory.contract,
-        history: session.memory.history(),
         ...view.details(),
         build: view.build,
         updatable: local && !!lanes.find(home) && !process.env.MOLT_CHECK,
@@ -266,9 +287,47 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     }
   }
   function replay() {
+    // The replay holds everything printed so far.
+    outbox.clear();
     epoch++;
     refresh(true);
   }
+  // Tell the person, who may be in another app or lane, that a session
+  // finished or waits for them.
+  function announce(list: LaneSummary[]) {
+    if (!background())
+      app.setBadgeCount(list.filter((l) => l.mood === "attention").length);
+    const news = notices.update(
+      lanes.list.map(({ id, session }) => ({
+        id,
+        mood: session.mood,
+        pending: session.scheduled,
+      })),
+    );
+    if (
+      background() ||
+      process.env.MOLT_CHECK ||
+      !Notification.isSupported()
+    )
+      return;
+    for (const { id, mood } of news) {
+      const lane = list.find((l) => l.id === id)!;
+      if (lane.current && active.win.isFocused()) continue;
+      const titles: Partial<Record<Mood, string>> = {
+        attention: "확인이 필요합니다",
+        done: "목표를 마쳤습니다",
+      };
+      const note = new Notification({
+        title: titles[mood] ?? "입력을 기다립니다",
+        subtitle: basename(lane.root) + " · " + lane.status,
+        body: lane.goal,
+      });
+      note.on("click", () => router.host.reveal(id));
+      note.show();
+    }
+  }
+  const menu = () =>
+    installMenu((command) => router.host.command(command));
   function drop(view?: View) {
     if (view) {
       versions.delete(view);
@@ -323,23 +382,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     }
     if (closed) app.quit();
   }
-  function show() {
-    replay();
-  }
   // Changing the folder of an idle lane takes the goal being written along:
   // a goal is written and refined first, and its folder settled last.
   function select(path: string) {
     const before = scope();
     lanes.move(path);
     choose(path);
-    const after = scope();
-    const draft = drafts[before];
-    if (before !== after && written(draft)) {
-      drafts[after] = draft;
-      delete drafts[before];
-      checkpoint(prefix + ".json", drafts);
-    }
-    show();
+    drafts.move(before, scope());
+    replay();
   }
   function init(win: BrowserWindow) {
     if (win === active.win) replay();
@@ -499,7 +549,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       return;
     }
     for (const lane of lanes.list) {
-      const draft = drafts[keyOf(lane)];
+      const draft = drafts.get(keyOf(lane));
       if (
         draft &&
         [...draft.goalFiles, ...draft.promptFiles].some((f) => !existsSync(f))
@@ -518,7 +568,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         auto: l.session.auto,
         count: l.session.count,
         status: l.session.status,
-        draft: drafts[keyOf(l)],
+        draft: drafts.get(keyOf(l)),
       })),
       goal: session.memory.goal,
       auto: session.auto,
@@ -564,6 +614,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     restored(reason: string) {
       label = "이전 버전 복구";
       failure = reason;
+      menu();
       active.win.show();
       replay();
       evidence("rollback", reason);
@@ -571,6 +622,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     applied() {
       phase = "applying";
       label = "적용 중";
+      menu();
       timer = setTimeout(() => {
         if (router.host.identity === identity) restore("전환 후 응답 없음");
       }, 12000);
@@ -593,7 +645,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     // can change the folder before starting it.
     spawn(path: string) {
       lanes.spawn(path);
-      show();
+      replay();
     },
     // A project was chosen for a goal: show its folder (moving the current
     // lane there, or selecting an idle lane that already has it), mark it
@@ -604,29 +656,18 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       if (open && !open.pty) lanes.select(open.id);
       else lanes.move(root);
       choose(root);
-      if (goal.trim()) {
-        const key = scope();
-        drafts[key] = {
-          message: "",
-          note: "",
-          promptFiles: [],
-          goalFiles: [],
-          ...(drafts[key] as Draft | undefined),
-          goal,
-        };
-        checkpoint(prefix + ".json", drafts);
-      }
-      show();
+      if (goal.trim()) drafts.write(scope(), goal);
+      replay();
     },
     pick(id: number) {
       if (lanes.current.id === id) return;
       lanes.select(id);
-      show();
+      replay();
     },
     close(id: number) {
       const shown = lanes.current.id === id;
       lanes.close(id);
-      if (shown) show();
+      if (shown) replay();
     },
     refresh,
     scope,
@@ -636,15 +677,29 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     update,
     locked,
     resetTerminal() {
-      current().buffer = "";
+      current().buffer.clear();
+      outbox.clear();
       epoch++;
+    },
+    // A new goal starts in the shown lane.
+    begin(goal: string, agreed: Contract, workspace?: Workspace) {
+      const before = scope();
+      current().session.memory.start(goal, agreed, workspace);
+      drafts.started(before, scope());
+      choose(current().root);
+    },
+    command: (name: MenuCommand) => send("menu", name),
+    // Bring the window forward with this lane shown.
+    reveal(id: number) {
+      active.win.show();
+      active.win.focus();
+      if (lanes.list.some((l) => l.id === id)) host.pick(id);
     },
     isPreview: (win: BrowserWindow) => preview?.win === win,
     owns: (win: BrowserWindow) => win === active.win,
     draft(win: BrowserWindow, key: string, data: Draft) {
       if (win !== active.win || key !== scope()) return;
-      drafts[key] = data;
-      checkpoint(prefix + ".json", drafts);
+      drafts.set(key, data);
     },
     async start() {
       const desktop = await load(import.meta.dirname);
@@ -652,6 +707,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       factories.set(active, supervisor);
       versions.set(active, desktop.sourceHashes);
       monitor(active);
+      menu();
       await active.load();
       active.win.show();
     },
