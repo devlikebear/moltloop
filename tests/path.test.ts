@@ -3,8 +3,14 @@ import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec } from "../src/main/finish";
-import { bare, merge, repair, shellPath } from "../src/main/path";
+import { merge, repair, shellPath } from "../src/main/path";
 const LAUNCHD = "/usr/bin:/bin:/usr/sbin:/sbin";
+const USUAL = [
+  join(homedir(), ".local/bin"),
+  "/opt/homebrew/bin",
+  "/opt/homebrew/sbin",
+  "/usr/local/bin",
+];
 const dir = () => realpathSync(mkdtempSync(join(tmpdir(), "molt-path-")));
 function script(path: string, body: string) {
   writeFileSync(path, "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
@@ -18,12 +24,12 @@ function shell(extra: string, before = "") {
     `${before}\nexport PATH="${extra}:$PATH"\nfor c; do :; done\n/bin/sh -c "$c"`,
   );
 }
-test("a launch from Finder finds gh where the login shell finds it", async () => {
+test("a launch from Finder finds and runs gh where the login shell finds it", async () => {
   const tools = dir();
   script(join(tools, "gh"), "echo logged in");
   const env: NodeJS.ProcessEnv = { PATH: LAUNCHD, SHELL: shell(tools) };
   await repair(env);
-  expect(env.PATH!.split(":")[0]).toBe(tools);
+  expect(env.PATH!.split(":")).toContain(tools);
   const saved = process.env.PATH;
   try {
     process.env.PATH = env.PATH;
@@ -32,39 +38,55 @@ test("a launch from Finder finds gh where the login shell finds it", async () =>
     process.env.PATH = saved;
   }
 });
-test("text printed by startup files is not taken for the PATH", async () => {
-  const sh = shell("/tools", "echo welcome; echo /not/this");
-  expect(await shellPath(sh, { PATH: LAUNCHD })).toBe("/tools:" + LAUNCHD);
-});
-test("a PATH set by a terminal is left alone", async () => {
-  const PATH = "/opt/homebrew/bin:" + LAUNCHD;
-  const env: NodeJS.ProcessEnv = { PATH, SHELL: shell("/tools") };
+test("the PATH it had stays first and in order, without duplicates", async () => {
+  const stubs = dir();
+  const PATH = [stubs, "/usr/local/bin", ...LAUNCHD.split(":")].join(":");
+  const env: NodeJS.ProcessEnv = {
+    PATH,
+    SHELL: shell("/from/shell:/usr/bin:/opt/homebrew/bin"),
+  };
   await repair(env);
-  expect(env.PATH).toBe(PATH);
+  const out = env.PATH!.split(":");
+  expect(out.slice(0, 6)).toEqual(PATH.split(":"));
+  expect(out).toContain("/from/shell");
+  for (const d of USUAL) expect(out).toContain(d);
+  expect(new Set(out).size).toBe(out.length);
+  // The shell's folders come before the fallbacks it did not name.
+  expect(out.indexOf("/from/shell")).toBeLessThan(
+    out.indexOf(join(homedir(), ".local/bin")),
+  );
 });
-test("a shell that fails or hangs still leaves the usual folders", async () => {
-  const usual = [
-    ...LAUNCHD.split(":"),
-    join(homedir(), ".local/bin"),
-    "/opt/homebrew/bin",
-    "/opt/homebrew/sbin",
-    "/usr/local/bin",
-  ];
+test("text printed by startup files is not taken for the PATH", async () => {
+  const sh = shell(
+    "/tools",
+    "echo '[WARN] - (starship::context): Scanning current directory timed out.'; echo /not/this; printf 'no newline'",
+  );
+  expect(await shellPath(sh, { PATH: LAUNCHD })).toBe("/tools:" + LAUNCHD);
+  const env: NodeJS.ProcessEnv = { PATH: LAUNCHD, SHELL: sh };
+  await repair(env);
+  expect(env.PATH).toBe([LAUNCHD, "/tools", ...USUAL].join(":"));
+});
+test("a shell that fails still leaves the usual folders", async () => {
   for (const SHELL of [
     "/no/such/shell",
     script(join(dir(), "shell"), "exit 1"),
-    script(join(dir(), "shell"), "sleep 30"),
+    script(join(dir(), "shell"), "echo garbage"),
   ]) {
     const env: NodeJS.ProcessEnv = { PATH: LAUNCHD, SHELL };
-    const began = Date.now();
-    await repair(env, 300);
-    expect(Date.now() - began).toBeLessThan(3000);
-    expect(env.PATH!.split(":")).toEqual(usual);
+    await repair(env, 2000);
+    expect(env.PATH!.split(":")).toEqual([...LAUNCHD.split(":"), ...USUAL]);
   }
+});
+test("a shell that hangs is stopped at the timeout and the usual folders stay", async () => {
+  const env: NodeJS.ProcessEnv = {
+    PATH: LAUNCHD,
+    SHELL: script(join(dir(), "shell"), "sleep 30"),
+  };
+  const began = Date.now();
+  await repair(env, 300);
+  expect(Date.now() - began).toBeLessThan(3000);
+  expect(env.PATH!.split(":")).toEqual([...LAUNCHD.split(":"), ...USUAL]);
 });
 test("only absolute folders are kept, once each", () => {
   expect(merge("/a:~/b::.:/c:/a", "/c:/d")).toBe("/a:/c:/d");
-  expect(bare(undefined)).toBe(true);
-  expect(bare(LAUNCHD)).toBe(true);
-  expect(bare(LAUNCHD + ":/usr/local/bin")).toBe(false);
 });

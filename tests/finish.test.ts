@@ -36,7 +36,7 @@ beforeAll(() => {
     `#!/bin/sh
 d="${stub}"
 case "$1 $2" in
-  "auth status") [ -f "$d/noauth" ] && { echo "not logged in" >&2; exit 1; }; exit 0;;
+  "auth status") [ -f "$d/noauth" ] && { printf 'github.com\n  X Failed to log in to github.com: the token in keyring is invalid\n  - Token: gho_****\n' >&2; exit 1; }; exit 0;;
   "pr view") [ -f "$d/pr.json" ] && { cat "$d/pr.json"; exit 0; }; echo "no pull requests found" >&2; exit 1;;
   "release view") [ -f "$d/release.txt" ] && { cat "$d/release.txt"; exit 0; }; echo "release not found" >&2; exit 1;;
 esac
@@ -126,6 +126,32 @@ test("a policy needs the top folder of a repository on a branch", async () => {
   writeFileSync(join(stub, "noauth"), "");
   await expect(prepare(root, 1, "g", "pr")).rejects.toThrow("gh");
   reset();
+});
+
+test("gh missing and gh signed out get different messages", async () => {
+  const { root } = repo();
+  // gh found but its auth status fails: check the login, with gh's reason.
+  reset();
+  writeFileSync(join(stub, "noauth"), "");
+  const out = await prepare(root, 1, "g", "pr").catch((e: Error) => e.message);
+  expect(out).toContain("로그인을 확인하세요");
+  expect(out).toContain("the token in keyring is invalid");
+  expect(out).not.toContain("gho_");
+  reset();
+  // No gh on PATH: install it or put it on PATH, nothing about the login.
+  const saved = process.env.PATH;
+  process.env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+  try {
+    const why = await prepare(root, 1, "g", "pr").catch(
+      (e: Error) => e.message,
+    );
+    expect(why).toContain("GitHub CLI(gh)를 찾을 수 없습니다");
+    expect(why).toContain("설치되어 있지 않거나 PATH에 없습니다");
+    expect(why).not.toContain("로그인");
+  } finally {
+    process.env.PATH = saved;
+  }
+  expect(existsSync(join(root, ".moltloop/worktrees/1"))).toBe(false);
 });
 
 test("a goal gets its own branch and worktree, hidden from the project", async () => {
