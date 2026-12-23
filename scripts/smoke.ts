@@ -567,7 +567,7 @@ try {
     await view.getByText(/후속 지시/).waitFor();
     assert.match(
       readFileSync(join(dir, "prompt.txt"), "utf8"),
-      /^Resume the current goal/,
+      /^\[Moltloop #\d+ 이어서\] verified smoke goal slot 2\nResume the current goal/,
     );
     assert.match(
       readFileSync(join(dir, "context.txt"), "utf8"),
@@ -750,7 +750,7 @@ exec /bin/sh -c "$c"
           .waitFor();
         assert.match(
           readFileSync(join(project, "prompt.txt"), "utf8"),
-          /^Resume the current goal/,
+          /^\[Moltloop #\d+ 이어서\] smoke goal finder\nResume the current goal/,
         );
         assert.match(
           readFileSync(join(project, "context.txt"), "utf8"),

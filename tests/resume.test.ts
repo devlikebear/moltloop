@@ -94,7 +94,9 @@ test("resume after a relaunch starts Claude with the saved goal", async () => {
   expect(app.error()).toBe("");
   expect(fake.spawn).toHaveBeenCalledOnce();
   const [, args, options] = fake.spawn.mock.calls[0];
-  expect(args.at(-1)).toMatch(/^Resume the current goal/);
+  expect(args.at(-1)).toMatch(
+    /^\[Moltloop #\d+ 이어서\] saved goal\nResume the current goal.*Check actual files first\./,
+  );
   expect(options.cwd).toBe(store);
   expect(app.session.pty).toBeTruthy();
   expect(app.session.memory.handoff()).toContain("saved goal");
