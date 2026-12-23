@@ -35,7 +35,7 @@ if(process.argv.includes('--json-schema')){
   }
   require('node:fs').writeFileSync('refine.txt',input)
   const turns=(input.match(/^\\[Person\\]/gm)||[]).length
-  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?',goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],allow:turns>1?['Bash(npm i -D smoke-pkg)']:[],ready:turns>1}}))
+  console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?\\n\\n1. **pick** \\x60npm test\\x60\\n2. or not',goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],allow:turns>1?['Bash(npm i -D smoke-pkg)']:[],ready:turns>1}}))
  })
  return
 }
@@ -328,6 +328,21 @@ try {
     await p.getByText("question 1?").waitFor();
     await stage("구체화");
     assert.equal(await box.inputValue(), "draft goal");
+    // Claude's reply shows as structure, not raw Markdown.
+    const reply = p.locator('.refine li[data-role="ai"] .md').first();
+    await reply.locator("ol > li").nth(1).waitFor();
+    assert.equal(await reply.locator("strong").first().innerText(), "pick");
+    assert.equal(await reply.locator("code").first().innerText(), "npm test");
+    assert.ok(!(await reply.innerText()).includes("**"));
+    // A goal written as numbered steps is drawn as a flow.
+    await box.fill(
+      "앱을 다시 빌드한다. 1) pull 한다. 2) 빌드한다. 실패하면 멈춘다. 3) 복사한다.",
+    );
+    await p.locator(".flow ol > li").nth(2).waitFor();
+    assert.equal(await p.locator(".flow li[data-guard]").count(), 1);
+    await p.screenshot({ path: join(dir, "flow.png") });
+    await box.fill("draft goal");
+    await p.locator(".flow").waitFor({ state: "detached" });
     assert.match(
       readFileSync(join(dir, "refine.txt"), "utf8"),
       /\[Person\] rough idea$/,
@@ -347,7 +362,10 @@ try {
     );
     const sent = readFileSync(join(dir, "refine.txt"), "utf8");
     assert.match(sent, /may have edited it\):\ndraft goal edited/);
-    assert.match(sent, /\[You\] question 1\?\n\[Person\] yes$/);
+    assert.match(
+      sent,
+      /\[You\] question 1\?\n\n1\. \*\*pick\*\* `npm test`\n2\. or not\n\[Person\] yes$/,
+    );
     assert.equal(await box.inputValue(), "smoke goal parallel refined");
     await stage("조건 합의");
     await p.screenshot({ path: join(dir, "refine.png") });
