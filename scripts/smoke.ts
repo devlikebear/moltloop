@@ -13,6 +13,7 @@ import { resolve, join } from "node:path";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { launch, offScreen } from "./launch";
+import { real, standIns, URL as GITHUB } from "./remote";
 const dir = mkdtempSync(join(tmpdir(), "molt-smoke-"));
 writeFileSync(
   join(dir, "claude"),
@@ -921,4 +922,122 @@ exec /bin/sh -c "$c"
     await app.close();
   }
   console.log("PASS finish policy");
+}
+{
+  // A remote policy: nothing starts without the approval, the app itself pushes
+  // and opens the pull request, failing CI stops it before the merge, and the
+  // person resumes it from there.
+  const state = join(dir, "remote"),
+    project = join(state, "project"),
+    bin = join(state, "bin"),
+    out = join(state, "out");
+  for (const path of [state, project, bin, out]) mkdirSync(path);
+  standIns(bin);
+  const checks = (bucket: string, result: string) => {
+    const file = join(state, "gh");
+    const old = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+    const next = { ...old, checks: [{ name: "unit", bucket, state: result }] };
+    writeFileSync(file, JSON.stringify(next));
+  };
+  checks("fail", "FAILURE");
+  const writes = () =>
+    existsSync(join(state, "log"))
+      ? readFileSync(join(state, "log"), "utf8").trim().split("\n")
+      : [];
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(real, args, { cwd, encoding: "utf8" }).trim();
+  const origin = join(state, "origin");
+  git(state, "init", "-q", "--bare", "-b", "main", "origin");
+  git(project, "init", "-q", "-b", "main");
+  git(project, "config", "user.email", "smoke@example.com");
+  git(project, "config", "user.name", "smoke");
+  writeFileSync(join(project, "readme.txt"), "hi\n");
+  git(project, "add", ".");
+  git(project, "commit", "-qm", "init");
+  git(project, "push", "-q", origin, "main");
+  git(project, "remote", "add", "origin", GITHUB);
+  const app = await launch({
+    cwd: project,
+    args: [resolve("."), "--user-data-dir=" + join(state, "data")],
+    env: {
+      ...process.env,
+      MOLTLOOP_HOME: state,
+      PATH: bin + ":" + dir + ":" + process.env.PATH,
+      MOLT_SMOKE_OUT: out,
+    },
+  });
+  try {
+    const p = await app.firstWindow();
+    p.setDefaultTimeout(15000);
+    // The next answer to a question, and the question that was asked.
+    const answer = (response: number) =>
+      app.evaluate(({ dialog }, response) => {
+        dialog.showMessageBoxSync = () => 0;
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+          (globalThis as Record<string, unknown>).asked = args.at(-1);
+          return { response, checkboxChecked: false };
+        }) as never;
+      }, response);
+    const asked = () =>
+      app.evaluate(() =>
+        JSON.stringify((globalThis as Record<string, unknown>).asked),
+      );
+    await answer(0);
+    await create(p);
+    const start = p.getByRole("button", { name: /새 목표 시작/ });
+    await p.locator(".composer textarea").fill("remote goal");
+    await p.locator(".contract textarea").nth(0).fill("feature released");
+    await p
+      .locator(".contract textarea")
+      .nth(1)
+      .fill("grep -q done feature.txt");
+    await p.getByLabel("마무리 정책").selectOption("release");
+    await p.getByPlaceholder("v1.2.3").fill("v1.0.0");
+    await p.getByLabel(/자동 실행 승인/).check();
+    await start.click();
+    await p.getByText(/원격 작업 승인을 취소했습니다/).waitFor();
+    for (const part of ["a/b", "main", "v1.0.0", "grep -q done feature.txt"])
+      assert.ok((await asked()).includes(part), part);
+    assert.equal(git(project, "branch", "--list", "molt/*"), "");
+    assert.deepEqual(writes(), []);
+    await answer(1);
+    await start.click();
+    await p
+      .getByText(/마무리 중단 · 사용자 확인 필요/)
+      .first()
+      .waitFor();
+    assert.deepEqual(writes(), ["push", "create"]);
+    assert.match(git(project, "worktree", "list"), /\.moltloop/);
+    await p.screenshot({ path: join(dir, "remote-stopped.png") });
+    checks("pass", "SUCCESS");
+    await answer(0);
+    await p.getByRole("button", { name: /이어서 실행/ }).click();
+    await p
+      .locator("main article", { hasText: "완료 · 릴리즈 · 정리 완료" })
+      .waitFor();
+    assert.match(await asked(), /수정 후 재검증/);
+    assert.deepEqual(writes(), [
+      "push",
+      "create",
+      "merge",
+      "release",
+      "delete",
+    ]);
+    assert.equal(
+      git(origin, "rev-parse", "v1.0.0^{commit}"),
+      git(origin, "rev-parse", "main"),
+    );
+    assert.doesNotMatch(git(project, "worktree", "list"), /\.moltloop/);
+    await toHome(p);
+    await item(p, "done", "remote goal").locator(".item-main").click();
+    const record = p.getByRole("dialog", { name: "작업 기록" });
+    await record
+      .getByText(/마무리 증거 · 검증 커밋 [0-9a-f]{40} · a\/b PR #7 → main/)
+      .waitFor();
+    assert.equal(await record.getByText(/"version":/).count(), 0);
+    await p.screenshot({ path: join(dir, "remote-record.png") });
+  } finally {
+    await app.close();
+  }
+  console.log("PASS remote policy");
 }

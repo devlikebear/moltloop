@@ -124,4 +124,4 @@ test:installed는 임시 서명한 앱을 `release/check`에 패키징해 Finder
 
 실제 Claude와의 연결은 `npm run test:live-upgrade`로 확인합니다. 기존 폴더를 신뢰하고 로그인한 환경에서 Claude 사용량을 소모합니다. 임시 프로필과 이전 버전 역할을 할 복사본으로 시작하여 현재 체크아웃의 관리자로 전환합니다. PID와 이전 대화의 식별 문구가 유지되는지 확인합니다. 테스트가 소스 차이를 준비하고 Claude에는 도구 없이 답하도록 요청합니다.
 
-smoke는 Electron과 대역 CLI로 테스트합니다.
+smoke는 Electron과 대역 CLI로 테스트합니다. 원격 마무리는 임시 bare 저장소와 대역 `gh`(`scripts/remote.ts`)로 승인부터 릴리즈까지 확인하며, 실제 GitHub에는 연결하지 않습니다.
