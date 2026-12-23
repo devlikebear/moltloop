@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { contract } from "../src/shared";
+import { contract, validateRemote } from "../src/shared";
 import {
   external,
   feedback,
@@ -213,85 +213,10 @@ test("a worktree switched to another branch is not accepted", async () => {
   );
 });
 
-test("merge: pushed, PR merged, then branches and worktree are gone", async () => {
-  reset();
-  const { root, origin } = repo();
-  const ws = await prepare(root, 2, "remote goal", "merge");
-  const head = commit(ws.path, "d.txt");
-  let report = await inspect(ws, "merge");
-  expect(report.problems[0]).toContain("git push -u origin " + ws.branch);
-  git(ws.path, "push", "-u", "origin", ws.branch);
-  report = await inspect(ws, "merge");
-  expect(report.problems[0]).toContain("gh pr create --base main");
-  const pr = (state: string, oid = head) =>
-    writeFileSync(
-      join(stub, "pr.json"),
-      JSON.stringify({ state, url: "https://x/pr/1", headRefOid: oid }),
-    );
-  pr("OPEN", "0000000");
-  expect((await inspect(ws, "merge")).problems[0]).toContain("latest commit");
-  pr("OPEN");
-  expect((await inspect(ws, "merge")).problems[0]).toContain("not merged");
-  // pr only needs the pull request open.
-  expect((await inspect(ws, "pr")).ok).toBe(true);
-  pr("CLOSED");
-  expect((await inspect(ws, "merge")).problems[0]).toContain("closed");
-  pr("MERGED");
-  report = await inspect(ws, "merge");
-  expect(report).toMatchObject({ ok: true });
-  expect(report.facts.join(" ")).toContain("MERGED");
-  await tidy(ws, "merge");
-  expect(git(origin, "branch", "--list", ws.branch)).toBe("");
-  expect(git(root, "branch", "--list", ws.branch)).toBe("");
-  expect(existsSync(ws.path)).toBe(false);
-  reset();
-});
-
-test("pr: the pull request's branch stays on the remote", async () => {
-  reset();
-  const { root, origin } = repo();
-  const ws = await prepare(root, 2, "g", "pr");
-  const head = commit(ws.path, "e.txt");
-  git(ws.path, "push", "-u", "origin", ws.branch);
-  writeFileSync(
-    join(stub, "pr.json"),
-    JSON.stringify({ state: "OPEN", url: "u", headRefOid: head }),
-  );
-  expect((await inspect(ws, "pr")).ok).toBe(true);
-  await tidy(ws, "pr");
-  expect(git(origin, "branch", "--list", ws.branch)).toContain(ws.branch);
-  expect(git(root, "branch", "--list", ws.branch)).toBe("");
-  expect(existsSync(ws.path)).toBe(false);
-  reset();
-});
-
-test("a goal that changed nothing needs no pull request", async () => {
-  reset();
+test("remote policies reject no change", async () => {
   const { root } = repo();
-  const ws = await prepare(root, 2, "g", "merge");
-  const report = await inspect(ws, "merge");
-  expect(report.ok).toBe(true);
-  expect(report.facts).toContain("변경 없음");
-});
-
-test("release: a new release since the start is required", async () => {
-  reset();
-  writeFileSync(join(stub, "release.txt"), "v1.0.0");
-  const { root } = repo();
-  const ws = await prepare(root, 2, "g", "release");
-  expect(ws.release).toBe("v1.0.0");
-  const head = commit(ws.path, "f.txt");
-  git(ws.path, "push", "-u", "origin", ws.branch);
-  writeFileSync(
-    join(stub, "pr.json"),
-    JSON.stringify({ state: "MERGED", url: "u", headRefOid: head }),
-  );
-  expect((await inspect(ws, "release")).problems[0]).toContain("still v1.0.0");
-  writeFileSync(join(stub, "release.txt"), "v1.1.0");
-  const report = await inspect(ws, "release");
-  expect(report.ok).toBe(true);
-  expect(report.facts).toContain("릴리즈 v1.1.0");
-  reset();
+  const ws = await prepare(root, 1, "same", "local");
+  expect((await inspect(ws, "merge")).ok).toBe(false);
 });
 
 test("policy rules and terms name the goal's own branch", async () => {
@@ -304,16 +229,13 @@ test("policy rules and terms name the goal's own branch", async () => {
   };
   expect(rules(ws, "off")).toEqual([]);
   expect(rules(ws, "local")).not.toContain("Bash(gh pr merge:*)");
-  expect(rules(ws, "merge")).toContain("Bash(git push -u origin molt/1-x)");
-  expect(rules(ws, "merge")).toContain("Bash(gh pr merge:*)");
-  expect(rules(ws, "pr")).not.toContain("Bash(gh pr merge:*)");
-  expect(rules(ws, "release")).toContain("Bash(gh release create:*)");
+  expect(rules(ws, "merge")).toEqual(rules(ws, "local"));
   // Every implied rule is a narrow rule the contract would accept.
   expect(() => contract({ allow: rules(ws, "release") })).not.toThrow();
   const text = terms(ws, "merge");
   expect(text).toContain("molt/1-x");
-  expect(text).toContain("gh pr create --base main");
-  expect(text).toContain("Do not pass --delete-branch");
+  expect(text).toContain("Do not push");
+  expect(text).not.toContain("gh pr merge");
   expect(terms(ws, "off")).toBe("");
 });
 
@@ -404,4 +326,75 @@ test("at the unattended limit an incomplete wrap-up waits for the person", async
   expect(s.status).toBe("마무리 미완료 · 사용자 확인 필요");
   expect(s.reason).toContain("Uncommitted");
   expect(s.running).toBe(false);
+});
+
+test("a command changing the verified commit stops the next command and merge", async () => {
+  const { s, ws, root } = await session([
+    "git commit --allow-empty -m moved",
+    "touch ../ran",
+  ]);
+  commit(ws.path, "change");
+  const response = await s.hook({ event: "Stop", last: "DONE: x" });
+  await settled(s);
+  expect(response).toMatchObject({ decision: "block" });
+  expect(existsSync(join(ws.path, "../ran"))).toBe(false);
+  expect(existsSync(join(root, "change"))).toBe(false);
+  expect(s.memory.finished).toBe("");
+});
+test("checks cannot run in another checkout", async () => {
+  const { s, ws, root } = await session(["touch unexpected"]);
+  commit(ws.path, "change");
+  s.root = root;
+  await s.hook({ event: "Stop", last: "DONE: x" });
+  await settled(s);
+  expect(existsSync(join(root, "unexpected"))).toBe(false);
+  expect(s.memory.finished).toBe("");
+});
+test("remote start requires checks, local-only permissions and an explicit release tag", () => {
+  expect(() => validateRemote(contract({ finish: "pr" }))).toThrow();
+  expect(() =>
+    validateRemote(
+      contract({
+        finish: "merge",
+        checks: ["true"],
+        allow: ["Bash(git push:*)"],
+      }),
+    ),
+  ).toThrow();
+  expect(() =>
+    validateRemote(contract({ finish: "release", checks: ["true"] })),
+  ).toThrow();
+  expect(() =>
+    validateRemote(
+      contract({ finish: "release", checks: ["true"], tag: "v1.2.3" }),
+    ),
+  ).not.toThrow();
+});
+
+test("persist verified state per goal, never reuse a previous goal's approval", async () => {
+  const home = dir(),
+    root = dir();
+  const m = new Memory(home, root);
+  m.start("one");
+  const evidence = {
+    head: "a".repeat(40),
+    base: "b".repeat(40),
+    step: "merge" as const,
+    number: 3,
+  };
+  m.savePublication(evidence);
+  const resumed = new Memory(home, root);
+  expect(resumed.publication).toEqual(evidence);
+  resumed.start("two");
+  expect(resumed.publication).toBeUndefined();
+  expect(new Memory(home, root).publication).toBeUndefined();
+});
+test("duplicate DONE during checks runs commands only once", async () => {
+  const { s, ws } = await session(["echo x >> ../counter"]);
+  commit(ws.path, "change");
+  const event = { event: "Stop", last: "DONE: x" };
+  await Promise.all([s.hook(event), s.hook(event)]);
+  await settled(s);
+  expect(readFileSync(join(ws.path, "../counter"), "utf8")).toBe("x\n");
+  expect(s.memory.finished).toContain("로컬 병합");
 });

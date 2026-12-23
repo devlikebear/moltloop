@@ -41,6 +41,7 @@ export type Contract = {
   criteria: string[];
   checks: string[];
   allow: string[];
+  tag?: string;
   finish?: Exclude<Finish, "off">;
 };
 export const finishOf = (raw: unknown): Finish =>
@@ -71,6 +72,7 @@ export function contract(raw: unknown): Contract {
     criteria?: unknown;
     checks?: unknown;
     allow?: unknown;
+    tag?: unknown;
     finish?: unknown;
   };
   const finish = finishOf(value.finish);
@@ -88,11 +90,28 @@ export function contract(raw: unknown): Contract {
     const why = refuse(rule);
     if (why) throw Error(why);
   }
+  if (finish === "release" && typeof value.tag === "string")
+    return { criteria, checks, allow, finish, tag: value.tag.trim() };
   return finish === "off"
     ? { criteria, checks, allow }
     : { criteria, checks, allow, finish };
 }
+export function validateRemote(c: Contract) {
+  if (!isRemoteFinish(c.finish)) return;
+  if (!c.checks.length) throw Error("원격 작업에는 검증 명령이 필요합니다");
+  if (c.allow.length)
+    throw Error("원격 작업에서는 추가 사전 허용 명령을 비워 주세요");
+  if (c.finish === "release" && !validTag(c.tag))
+    throw Error("릴리즈 태그를 확인하세요");
+}
+export const validTag = (tag?: string) =>
+  !!tag &&
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(tag) &&
+  !tag.includes("..") &&
+  !tag.endsWith(".") &&
+  !tag.endsWith(".lock");
 export type Draft = {
+  tag?: string;
   goal: string;
   message: string;
   note: string;
@@ -140,16 +159,17 @@ export const FINISH_POLICIES: Record<Finish, FinishPolicy> = {
   pr: {
     label: "PR 열기",
     description:
-      "전용 브랜치·워크트리에서 작업 → 커밋 → 푸시 → PR 생성 → 워크트리 삭제",
+      "전용 브랜치·워크트리에서 작업 → 커밋 → 검증 → 푸시 → PR 생성 → 워크트리 삭제",
   },
   merge: {
     label: "PR 병합",
     description:
-      "전용 브랜치·워크트리에서 작업 → 커밋 → 푸시 → PR → 머지 → 워크트리와 로컬·원격 브랜치 삭제",
+      "전용 브랜치·워크트리에서 작업 → 검증 → 푸시 → PR → 필수 CI 통과 → 머지 → 워크트리와 로컬·원격 브랜치 삭제",
   },
   release: {
     label: "PR 병합 + 릴리즈",
-    description: "PR 병합까지 마친 뒤 GitHub 릴리즈를 만듭니다",
+    description:
+      "필수 CI 통과 후 병합 커밋에 지정한 태그로 GitHub 릴리즈를 만듭니다",
   },
 };
 // The display entry of a policy value, or undefined for an unknown value.
@@ -171,13 +191,7 @@ export const stripAttached = (goal: string) => goal.split(ATTACH_MARKER)[0];
 // unblock it. input: idle in an open session. done: the goal finished.
 // paused: the session closed before the goal finished.
 export type Mood =
-  | "ready"
-  | "starting"
-  | "working"
-  | "attention"
-  | "input"
-  | "done"
-  | "paused";
+  "ready" | "starting" | "working" | "attention" | "input" | "done" | "paused";
 // Data exchanged between main, preload and renderer.
 export type LaneSummary = {
   id: number;

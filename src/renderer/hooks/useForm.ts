@@ -23,10 +23,20 @@ export function useForm(
     allow: saved?.allow ?? "",
     // The project's last policy is the default; consent is given per goal.
     finish: saved?.finish ?? s.contract.finish ?? "off",
-    consent: saved?.consent ?? "",
+    tag: saved?.tag ?? "",
+    consent: "",
   });
   const patch = useCallback(
-    (change: Partial<typeof data>) => set((old) => ({ ...old, ...change })),
+    (change: Partial<typeof data>) =>
+      set((old) => ({
+        ...old,
+        ...change,
+        ...(["goal", "criteria", "checks", "allow", "finish", "tag"].some(
+          (k) => k in change,
+        )
+          ? { consent: "" }
+          : {}),
+      })),
     [],
   );
   const goalFiles = useFiles(saved?.goalFiles ?? [], report, enabled),

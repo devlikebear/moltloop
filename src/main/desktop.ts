@@ -155,6 +155,10 @@ export function open(host: Host, store: string) {
   ipc.on("project-cancel", () => matching?.abort());
   ipc.on("input", (_, s, key) => {
     if (host.owns(win) && key === host.scope()) {
+      if (host.session.locked) {
+        if (s === "\x1b" || s === "\x03") host.session.halt();
+        return;
+      }
       host.session.typed(s);
       host.session.pty?.write(s);
     }
