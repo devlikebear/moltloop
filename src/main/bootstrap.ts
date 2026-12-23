@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
     existsSync(icon)
   )
     app.dock?.setIcon(nativeImage.createFromPath(icon));
-  // Loaded only now: the Claude path is looked up in PATH on import.
+  // Nothing runs a command before the PATH is complete (see path.ts).
   await ready;
   // An installed app starts the version applied last. In development every
   // launch builds the source, so there is nothing to keep.

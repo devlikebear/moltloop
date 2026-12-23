@@ -1,16 +1,15 @@
 import { spawn } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-export const binary = [
-  ...(process.env.PATH ?? "").split(":"),
-  join(homedir(), ".local/bin"),
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-]
-  .filter(Boolean)
-  .map((dir) => join(dir, "claude"))
-  .find((p) => existsSync(p));
+import { usual } from "./path";
+// Looked up on each use, in the PATH completed at startup (see path.ts), so
+// it never depends on when this module was imported.
+export const binary = () =>
+  [...(process.env.PATH ?? "").split(":"), ...usual()]
+    .filter(Boolean)
+    .map((dir) => join(dir, "claude"))
+    .find((p) => existsSync(p));
 // Every Claude call is a stateless `claude -p` run that prints NDJSON events
 // (stream-json). The last "result" event carries the answer.
 export const FAILED = "Claude Code 실행 실패 · 로그인과 사용량을 확인하세요";
@@ -75,7 +74,8 @@ export type RunOptions<T> = {
 export function runClaude<T>(options: RunOptions<T>) {
   const { signal, cancelMessage } = options;
   return new Promise<T>((resolve, reject) => {
-    if (!binary) return reject(Error(MISSING));
+    const claude = binary();
+    if (!claude) return reject(Error(MISSING));
     const args = ["-p", "--verbose", "--output-format", "stream-json"];
     args.push("--tools", options.tools ?? "");
     if (options.allowedTools !== undefined)
@@ -88,7 +88,7 @@ export function runClaude<T>(options: RunOptions<T>) {
     );
     if (options.schema)
       args.push("--json-schema", JSON.stringify(options.schema));
-    const child = spawn(binary, args, {
+    const child = spawn(claude, args, {
       cwd: options.cwd,
       signal,
       timeout: options.timeout,

@@ -589,7 +589,8 @@ export class Session {
     ];
   }
   async open(root: string, resume: boolean) {
-    if (!binary || this.pty)
+    const claude = binary();
+    if (!claude || this.pty)
       throw Error("Claude 설치 또는 실행 상태를 확인하세요");
     const dir = mkdtempSync("/tmp/molt-"),
       path = join(dir, "events"),
@@ -647,7 +648,7 @@ export class Session {
       });
     try {
       const term = spawn(
-        binary,
+        claude,
         [
           "--settings",
           JSON.stringify(settings(command, this.allowed())),

@@ -33,9 +33,7 @@ vi.mock("electron", () => ({
 vi.mock("node-pty", () => ({ spawn: fake.spawn }));
 vi.mock("../src/main/claude", async (original) => ({
   ...(await original<typeof import("../src/main/claude")>()),
-  get binary() {
-    return fake.binary;
-  },
+  binary: () => fake.binary,
 }));
 vi.stubGlobal("__BUILD_ID__", "test");
 vi.stubGlobal("__SOURCE_HASHES__", {});

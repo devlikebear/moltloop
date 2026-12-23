@@ -157,7 +157,7 @@ async function run(
       );
     if (!memory.goal)
       throw Error("이어서 실행할 목표가 없습니다. 새 목표를 시작하세요");
-    if (!binary) throw Error(MISSING);
+    if (!binary()) throw Error(MISSING);
     host.resetTerminal();
     await session.open(where ?? root, resume);
   } finally {

@@ -241,7 +241,7 @@ export function open(host: Host, store: string) {
     load: () =>
       win.loadFile(join(import.meta.dirname, "../renderer/index.html")),
     details: (): WindowDetails => ({
-      installed: !!binary,
+      installed: !!binary(),
       error,
       busy: isBusy(),
     }),

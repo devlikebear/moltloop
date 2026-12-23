@@ -60,11 +60,15 @@ export function exec(
       },
       (err, stdout, stderr) => {
         if (!err) return resolve(stdout.trim());
-        const why =
-          (err as NodeJS.ErrnoException).code === "ENOENT"
-            ? file + " 명령을 찾을 수 없습니다"
-            : (stderr || stdout || String(err)).trim().slice(-800);
-        reject(Error(why));
+        // A missing command keeps code ENOENT, so callers can tell it from a
+        // command that ran and failed.
+        if ((err as NodeJS.ErrnoException).code === "ENOENT")
+          return reject(
+            Object.assign(Error(file + " 명령을 찾을 수 없습니다"), {
+              code: "ENOENT",
+            }),
+          );
+        reject(Error((stderr || stdout || String(err)).trim().slice(-800)));
       },
     ),
   );
@@ -128,10 +132,18 @@ export async function prepare(
     try {
       await gh(root, "auth", "status");
     } catch (e) {
-      throw Error(
-        "GitHub CLI(gh) 로그인을 확인하세요 · " +
-          (e as Error).message.slice(0, 200),
-      );
+      if ((e as NodeJS.ErrnoException).code === "ENOENT")
+        throw Error(
+          "GitHub CLI(gh)를 찾을 수 없습니다 · 설치되어 있지 않거나 PATH에 없습니다. 설치한 뒤 다시 시도하세요",
+        );
+      // gh's reason, without the (masked) token line it may print.
+      const why = (e as Error).message
+        .split("\n")
+        .filter((line) => !/^\s*-?\s*Token:/i.test(line))
+        .join("\n")
+        .trim()
+        .slice(0, 200);
+      throw Error("GitHub CLI(gh) 로그인을 확인하세요 · " + why);
     }
     if (finish === "release") release = await latestRelease(root);
   }
