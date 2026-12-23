@@ -45,17 +45,9 @@ function Field({
 export function ContractFields({ f, locked }: { f: Form; locked: boolean }) {
   const { finish, consent, patch } = f;
   return (
-    <div
-      className="contract"
-      role="group"
-      aria-label="완료 조건과 검증 조건"
-    >
+    <div className="contract" role="group" aria-label="완료 조건과 검증 조건">
       <Field
-        label={
-          <>
-            완료 조건 {!f.criteria.trim() && <em>필수</em>}
-          </>
-        }
+        label={<>완료 조건 {!f.criteria.trim() && <em>필수</em>}</>}
         hint="한 줄에 하나 · Claude가 조건마다 증거를 보여야 합니다"
         placeholder="끝났다고 볼 결과를 적으세요"
         locked={locked}

@@ -1,5 +1,10 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { finishPolicy, LIMIT, stripAttached, type AppState } from "../../shared";
+import {
+  finishPolicy,
+  LIMIT,
+  stripAttached,
+  type AppState,
+} from "../../shared";
 import type { Form } from "../hooks/useForm";
 import type { Goal } from "../hooks/useGoal";
 import { useTerminal } from "../hooks/useTerminal";
@@ -106,6 +111,7 @@ export function GoalBar({ s, act }: { s: AppState; act: Act }) {
 }
 // The running session: the terminal and the prompt bar.
 export function Work({
+  hidden,
   s,
   f,
   g,
@@ -113,6 +119,7 @@ export function Work({
   enabled,
   prompt,
 }: {
+  hidden?: boolean;
   s: AppState;
   f: Form;
   g: Goal;
@@ -135,7 +142,7 @@ export function Work({
     promptFiles.clear();
   }
   return (
-    <div className="work">
+    <div className="work" hidden={hidden}>
       {/* Not named "terminal": xterm gives its own element that class. */}
       <div className="screen">
         <div ref={box} />

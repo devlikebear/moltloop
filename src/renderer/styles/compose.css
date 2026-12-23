@@ -280,8 +280,10 @@
   appearance: none;
   padding-right: 30px;
   background:
-    linear-gradient(45deg, #0000 50%, var(--ink-3) 0) right 15px center / 5px 5px,
-    linear-gradient(-45deg, #0000 50%, var(--ink-3) 0) right 10px center / 5px 5px,
+    linear-gradient(45deg, #0000 50%, var(--ink-3) 0) right 15px center / 5px
+      5px,
+    linear-gradient(-45deg, #0000 50%, var(--ink-3) 0) right 10px center / 5px
+      5px,
     var(--sheet);
   background-repeat: no-repeat;
 }

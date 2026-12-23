@@ -176,6 +176,13 @@ export function open(host: Host, store: string) {
   ipc.on("resize", (_, x, y, key) => {
     if (host.owns(win) && key === host.scope()) host.session.pty?.resize(x, y);
   });
+  // Home dashboard: the work of every chosen folder, read on request, and
+  // one finished task's record, read without restarting it.
+  ipc.handle("dashboard", (_, action: string, payload: unknown) => {
+    if (action === "list") return host.board();
+    if (action === "record") return host.record(payload);
+    throw Error("알 수 없는 홈 요청입니다");
+  });
   // The project's recorded events, read only while its drawer is open.
   ipc.handle("history", (_, key: string) => {
     assertScope(key, host.scope());

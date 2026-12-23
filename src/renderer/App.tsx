@@ -18,6 +18,7 @@ import { MemoryDrawer } from "./components/MemoryDrawer";
 import { LabDrawer } from "./components/LabDrawer";
 import type { Tab } from "./components/Drawer";
 import { Icon } from "./components/Icon";
+import { Dashboard } from "./components/Dashboard";
 import { reason } from "./ui";
 const { act: invoke, listen, pick, paste, pathOf } = window.loop;
 const SIDEBAR = "sidebar-hidden";
@@ -79,11 +80,16 @@ function Workspace({
   const f = useForm(s, report, enabled);
   const g = useGoal({ s, f, enabled, report });
   const prompt = useRef<HTMLInputElement>(null);
-  const act = (name: ActName, text?: string, files?: string[]) => {
+  const act = (
+    name: ActName,
+    text?: string,
+    files?: string[],
+    extra?: unknown,
+  ) => {
     // Main takes drafts only for the lane it shows, and an action may change
     // the lane, its folder or the window: save what was typed before it runs.
     f.flush();
-    return invoke(name, text, files, s.scope).catch((e) => {
+    return invoke(name, text, files, s.scope, extra).catch((e) => {
       report(reason(e));
       return false;
     });
@@ -153,7 +159,29 @@ function Workspace({
               {waiting && <i aria-label="확인이 필요한 작업 있음" />}
             </button>
           )}
-          {s.active ? <GoalBar s={s} act={act} /> : <Steps step={step} />}
+          {/* Home is one click away from any screen. Going there only changes
+              what is shown: sessions, terminal output and drafts stay. */}
+          <button
+            className="small quiet home-switch"
+            aria-pressed={s.dashboard}
+            title="모든 프로젝트의 작업을 봅니다"
+            onClick={() => act(s.dashboard ? "work" : "home")}
+          >
+            {s.dashboard ? (
+              <>작업 화면으로 →</>
+            ) : (
+              <>
+                <Icon name="home" /> 홈
+              </>
+            )}
+          </button>
+          {s.dashboard ? (
+            <h1 className="where">홈</h1>
+          ) : s.active ? (
+            <GoalBar s={s} act={act} />
+          ) : (
+            <Steps step={step} />
+          )}
         </header>
         <Notices
           s={s}
@@ -162,10 +190,21 @@ function Workspace({
           problem={problem}
           dismiss={() => report("")}
         />
+        {s.dashboard && <Dashboard s={s} act={act} report={report} />}
+        {/* The work screen stays mounted behind home. */}
         {s.active ? (
-          <Work s={s} f={f} g={g} act={act} enabled={enabled} prompt={prompt} />
+          <Work
+            hidden={s.dashboard}
+            s={s}
+            f={f}
+            g={g}
+            act={act}
+            enabled={enabled}
+            prompt={prompt}
+          />
         ) : (
           <Compose
+            hidden={s.dashboard}
             s={s}
             f={f}
             g={g}

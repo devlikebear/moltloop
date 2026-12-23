@@ -19,6 +19,7 @@ const PATHS = {
   alert: "M8 2l6.5 11.5h-13zM8 6.5v3M8 11.5h.01",
   copy: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
   list: "M6 4h7.5M6 8h7.5M6 12h7.5M2.5 4h.01M2.5 8h.01M2.5 12h.01",
+  home: "M2.5 7.5L8 3l5.5 4.5M4 6.5V13h3V9.5h2V13h3V6.5",
 };
 export function Icon({ name }: { name: keyof typeof PATHS }) {
   return (
@@ -59,7 +60,9 @@ export function MoodMark({ mood }: { mood: Mood }) {
         ) : (
           <>
             <circle cx="8" cy="8" r="5.5" />
-            {mood === "input" && <circle className="fill" cx="8" cy="8" r="2" />}
+            {mood === "input" && (
+              <circle className="fill" cx="8" cy="8" r="2" />
+            )}
           </>
         )}
       </svg>

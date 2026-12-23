@@ -3,7 +3,22 @@ export type Act = (
   name: ActName,
   text?: string,
   files?: string[],
+  extra?: unknown,
 ) => Promise<boolean>;
+// Activity time as the person reads it: time today, date otherwise.
+export const when = (iso: string, now = new Date()) => {
+  const t = new Date(iso);
+  if (!iso || isNaN(t.getTime())) return "기록 없음";
+  const time = t.toLocaleTimeString("ko-KR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return t.toDateString() === now.toDateString()
+    ? "오늘 " + time
+    : t.toLocaleDateString("ko-KR", { month: "long", day: "numeric" }) +
+        " " +
+        time;
+};
 export const name = (p: string) => p.split("/").pop() || p;
 // ipcRenderer.invoke wraps main-process errors; keep only the message.
 export const reason = (e: unknown) =>

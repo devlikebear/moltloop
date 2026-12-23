@@ -41,6 +41,9 @@ export const UNLOCKED = new Set<ActName>([
   "now",
   "toggle",
   "suggest",
+  // Switching between home and the work screen changes only what is shown.
+  "home",
+  "work",
 ]);
 type Handler = (request: Request) => void | Promise<void>;
 export function actions(tools: Tools): Partial<Record<ActName, Handler>> {
@@ -87,6 +90,21 @@ export function actions(tools: Tools): Partial<Record<ActName, Handler>> {
     },
     start: launch(false),
     resume: launch(true),
+    home: () => host.home(),
+    work: () => host.work(),
+    // Open a home dashboard item, like picking a lane; with resume, its
+    // current goal then runs exactly as its own 이어서 실행 button would.
+    async open({ extra }) {
+      if (busy() || host.session.sending) throw Error("입력 처리 중입니다");
+      host.open(extra);
+      if ((extra as { resume?: unknown } | undefined)?.resume === true)
+        await run(tools, { raw: "", text: "" }, true);
+    },
+    create() {
+      if (busy()) throw Error("입력 처리 중입니다");
+      host.create();
+    },
+    forget: ({ raw }) => host.forget(raw),
     note({ text }) {
       if (text.trim()) host.session.memory.record("decision", text);
     },

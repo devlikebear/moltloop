@@ -16,7 +16,45 @@ type Kind =
   | "tool"
   | "contract"
   | "workspace";
-type Entry = { time: string; task: number; kind: Kind; text: string };
+export type Entry = { time: string; task: number; kind: Kind; text: string };
+// One history file per folder and slot, named by a hash of both, so a
+// history is found only through its folder and slot.
+export function historyFile(dir: string, root: string, slot = 0) {
+  return join(
+    dir,
+    createHash("sha256")
+      .update(slot ? root + "\0" + slot : root)
+      .digest("hex") + ".jsonl",
+  );
+}
+// A corrupt line (a crash mid-append, a manual edit) is skipped rather than
+// losing the whole history; bad counts the lines skipped.
+export function parseHistory(text: string) {
+  const lines = text.split("\n").filter((l) => l.trim()).length;
+  const rows = parseJSONL<Entry>(text).filter(
+    (r) =>
+      !!r &&
+      typeof r === "object" &&
+      typeof r.task === "number" &&
+      typeof r.kind === "string" &&
+      typeof r.text === "string" &&
+      typeof r.time === "string",
+  );
+  return { rows, bad: lines - rows.length };
+}
+// How one task ended, from its own rows: the last "finished" row, unless a
+// later instruction reopened it. Empty while work remains.
+export function ending(rows: Entry[]) {
+  if (rows.some((r) => r.kind === "finished")) {
+    const last = rows.findLast(
+      (r) => r.kind === "finished" || r.kind === "instruction",
+    );
+    return last?.kind === "finished" ? last.text : "";
+  }
+  return legacyFinished(
+    rows.findLast((r) => r.kind === "state" || r.kind === "instruction"),
+  );
+}
 // Histories written before "finished" rows existed tell a completion only by
 // the text of their last state row. Kept so those goals still read as done.
 function legacyFinished(last?: Entry) {
@@ -50,24 +88,9 @@ export class Memory {
   // slot: a further lane in the same folder keeps its own record.
   constructor(dir: string, root: string, slot = 0) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    this.path = join(
-      dir,
-      createHash("sha256")
-        .update(slot ? root + "\0" + slot : root)
-        .digest("hex") + ".jsonl",
-    );
-    // A corrupt line (a crash mid-append, a manual edit) is skipped rather
-    // than losing the whole project history.
+    this.path = historyFile(dir, root, slot);
     if (existsSync(this.path))
-      this.rows = parseJSONL<Entry>(readFileSync(this.path, "utf8")).filter(
-        (r) =>
-          !!r &&
-          typeof r === "object" &&
-          typeof r.task === "number" &&
-          typeof r.kind === "string" &&
-          typeof r.text === "string" &&
-          typeof r.time === "string",
-      );
+      this.rows = parseHistory(readFileSync(this.path, "utf8")).rows;
     this.task = this.rows.at(-1)?.task ?? 0;
     for (const row of this.rows) this.apply(row);
   }

@@ -3,7 +3,15 @@ import type { Form } from "../hooks/useForm";
 import type { Goal } from "../hooks/useGoal";
 import { enter } from "../ui";
 // The goal refinement conversation with Claude.
-export function RefineChat({ f, g, lead }: { f: Form; g: Goal; lead: boolean }) {
+export function RefineChat({
+  f,
+  g,
+  lead,
+}: {
+  f: Form;
+  g: Goal;
+  lead: boolean;
+}) {
   const { chat, answer } = f;
   const { thinking } = g;
   const log = useRef<HTMLOListElement>(null);
@@ -34,10 +42,7 @@ export function RefineChat({ f, g, lead }: { f: Form; g: Goal; lead: boolean }) 
           <li data-role="ai" className="thinking">
             <small>Claude</small>
             <span>프로젝트를 살펴보며 목표를 다듬는 중</span>
-            <button
-              className="link"
-              onClick={() => window.loop.refineCancel()}
-            >
+            <button className="link" onClick={() => window.loop.refineCancel()}>
               취소
             </button>
           </li>

@@ -93,3 +93,22 @@ test("unknown lanes are rejected", () => {
   const lanes = new Lanes(make, "/a");
   expect(() => lanes.select(99)).toThrow();
 });
+test("opening a folder and slot reuses its lane or makes one", () => {
+  const lanes = new Lanes(make, "/a");
+  const a = lanes.current;
+  // After a restart slot 2 has no lane: the idle shown lane is replaced.
+  const two = lanes.open("/b", 2);
+  expect([two.root, two.slot]).toEqual(["/b", 2]);
+  expect(lanes.list).toEqual([two]);
+  expect(lanes.list).not.toContain(a);
+  // An open lane is selected again, not duplicated.
+  lanes.spawn("/c");
+  expect(lanes.open("/b", 2)).toBe(two);
+  expect(lanes.list.length).toBe(2);
+  // A running shown lane keeps running beside the opened one.
+  two.pty = {};
+  const other = lanes.open("/d", 0);
+  expect(lanes.list).toContain(two);
+  expect(lanes.current).toBe(other);
+  expect(lanes.list.length).toBe(3);
+});

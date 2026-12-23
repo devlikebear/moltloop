@@ -2,6 +2,9 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   ActName,
   AppState,
+  Board,
+  BoardRecord,
+  BoardTarget,
   Draft,
   HistoryEntry,
   MenuCommand,
@@ -27,6 +30,11 @@ function project(
 ): Promise<ProjectSummary>;
 function project(action: string, scope: string, payload?: unknown) {
   return ipcRenderer.invoke("project", action, scope, payload);
+}
+function dashboard(action: "list"): Promise<Board>;
+function dashboard(action: "record", target: BoardTarget): Promise<BoardRecord>;
+function dashboard(action: string, payload?: unknown) {
+  return ipcRenderer.invoke("dashboard", action, payload);
 }
 // The payload main sends on each channel.
 type Events = { output: Output; state: AppState; menu: MenuCommand };
@@ -68,6 +76,7 @@ const api = {
   history: (scope: string): Promise<HistoryEntry[]> =>
     ipcRenderer.invoke("history", scope),
   project,
+  dashboard,
   projectCancel: () => ipcRenderer.send("project-cancel"),
   paste: async (file: File): Promise<string> =>
     ipcRenderer.invoke(

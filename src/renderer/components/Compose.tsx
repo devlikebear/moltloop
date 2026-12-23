@@ -21,6 +21,7 @@ function outcome(g: Goal) {
 // Preparing a goal: its project, the goal itself, the agreed terms and the
 // refinement conversation. The action bar stays in view below them.
 export function Compose({
+  hidden,
   s,
   f,
   g,
@@ -29,6 +30,7 @@ export function Compose({
   enabled,
   report,
 }: {
+  hidden?: boolean;
   s: AppState;
   f: Form;
   g: Goal;
@@ -58,7 +60,11 @@ export function Compose({
             : "refine";
   const tone = (key: string) => (lead === key ? "primary" : undefined);
   return (
-    <section className="compose" data-talking={talking || undefined}>
+    <section
+      className="compose"
+      hidden={hidden}
+      data-talking={talking || undefined}
+    >
       <div className="scroll">
         <div className="column">
           {step <= 1 && (

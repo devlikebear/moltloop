@@ -25,11 +25,7 @@ export function installMenu(send: (command: MenuCommand) => void) {
           item("지시 입력으로 이동", "prompt", "CmdOrCtrl+L"),
           line,
           ...Array.from({ length: 9 }, (_, i) =>
-            item(
-              `작업 ${i + 1}`,
-              `lane-${i + 1}`,
-              "CmdOrCtrl+" + (i + 1),
-            ),
+            item(`작업 ${i + 1}`, `lane-${i + 1}`, "CmdOrCtrl+" + (i + 1)),
           ),
           line,
           // Not the window: closing it would end every running session.

@@ -59,6 +59,18 @@ export class Lanes<T extends Base> {
     this.current = this.add(root);
     return this.current;
   }
+  // Show the lane of a folder and slot, as the home dashboard opens an item.
+  // Lanes are not restored after a restart, so the lane may need making: it
+  // replaces the selected lane when that one is idle (its history and draft
+  // stay on disk), and opens beside it while it runs.
+  open(root: string, slot: number) {
+    const found = this.list.find((l) => l.root === root && l.slot === slot);
+    if (found) return (this.current = found);
+    const lane = Object.assign(this.make(root, slot), { id: ++this.seq });
+    if (this.current.pty) this.list.push(lane);
+    else this.list[this.list.indexOf(this.current)] = lane;
+    return (this.current = lane);
+  }
   select(id: number) {
     const lane = this.list.find((l) => l.id === id);
     if (!lane) throw Error("없는 작업 창입니다");

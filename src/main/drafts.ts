@@ -8,7 +8,10 @@ const EMPTY: Draft = {
   promptFiles: [],
 };
 const blank = (d: Draft) =>
-  !written(d) && !d.message?.trim() && !d.note?.trim() && !d.promptFiles?.length;
+  !written(d) &&
+  !d.message?.trim() &&
+  !d.note?.trim() &&
+  !d.promptFiles?.length;
 // What the person typed but has not sent, one draft per lane scope, saved
 // across restarts.
 export class Drafts {
@@ -22,8 +25,18 @@ export class Drafts {
     return this.all[key];
   }
   set(key: string, draft: Draft) {
-    // A blank draft is stored too: it holds the chosen wrap-up policy.
-    this.all[key] = draft;
+    // A blank draft is stored too: it holds the chosen wrap-up policy. The
+    // save time is the draft's last activity on the home dashboard.
+    this.all[key] = { ...draft, saved: new Date().toISOString() };
+    this.save();
+  }
+  entries() {
+    return Object.entries(this.all);
+  }
+  // A draft the person confirmed deleting from the home dashboard.
+  delete(key: string) {
+    if (!(key in this.all)) throw Error("없는 초안입니다");
+    delete this.all[key];
     this.save();
   }
   // Put a goal into the composer, keeping the rest of its draft.
