@@ -1,7 +1,7 @@
 import { clipboard, dialog, type BrowserWindow } from "electron";
 import { existsSync, realpathSync } from "node:fs";
 import { binary, MISSING } from "./claude";
-import { unusedTag } from "./publish";
+import { repairable, unusedTag } from "./publish";
 import { approval, external, prepare } from "./finish";
 import type { Host } from "./index";
 import { validateRemote, contract, type ActName } from "../shared";
@@ -180,10 +180,10 @@ async function run(
       if (memory.finished) throw Error("완료된 원격 작업입니다");
       if (memory.publication) {
         const repair =
-          memory.publication.step === "ci" &&
+          repairable(memory.publication) &&
           (
             await dialog.showMessageBox(win, {
-              message: "현재 PR 검사를 다시 확인할까요?",
+              message: "멈춘 마무리 확인을 다시 할까요? 기준 브랜치가 바뀌었으면 수정 후 재검증하세요",
               buttons: ["재조회", "수정 후 재검증", "취소"],
               cancelId: 2,
             })

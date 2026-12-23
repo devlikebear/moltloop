@@ -18,7 +18,7 @@ import {
   type Workspace,
 } from "./finish";
 import { approval, external } from "./finish";
-import { publish, remoteBase } from "./publish";
+import { publish, remoteBase, reverified } from "./publish";
 import { validateRemote, type Finish, type Mood } from "../shared";
 // Status suffix while Claude Code's suggested next prompt is being offered.
 const AWAITING = " · 추천 프롬프트 대기";
@@ -572,14 +572,9 @@ export class Session {
       if (!head || head !== report.head) throw Error("검증 중 HEAD 변경");
       this.memory.record("verification", "HEAD " + head);
       if (external(policy.finish)) {
-        const prior = this.memory.publication;
-        this.memory.savePublication({
-          head,
-          base,
-          step: "verified",
-          previous: prior?.head,
-          number: prior?.number,
-        });
+        this.memory.savePublication(
+          reverified(this.memory.publication, head, base),
+        );
       }
       void this.close(policy, head);
       return {};

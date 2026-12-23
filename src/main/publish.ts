@@ -11,8 +11,31 @@ export type Publication = {
   number?: number;
   merge?: string;
   checks?: string[];
+  // The lease of the next push: a SHA seen on the remote branch, or none.
   previous?: string;
+  // The last SHA this goal's push was confirmed on the remote branch.
+  pushed?: string;
 };
+// Polling intervals, replaced in tests.
+export const timing = { poll: 30000, grace: 5 * 60 * 1000, limit: 30 * 60 * 1000 };
+// The record a new verification of head starts from.
+export function reverified(
+  prior: Publication | undefined,
+  head: string,
+  base: string,
+): Publication {
+  return {
+    head,
+    base,
+    step: "verified",
+    previous: prior?.pushed,
+    pushed: prior?.pushed,
+    number: prior?.number,
+  };
+}
+// A stop at this step may be fixed by Claude and verified again.
+export const repairable = (p: Publication) =>
+  p.step === "verified" || p.step === "ci";
 const oid = /^[0-9a-f]{40}$/;
 function requireFact(value: unknown, why: string): asserts value {
   if (!value) throw Error(why);
@@ -56,6 +79,9 @@ export async function unusedTag(ws: Workspace, tag: string) {
   );
 }
 type Check = { name: string; bucket: string; state: string };
+// gh exits 1 with this message, not an empty list, while no check is
+// reported yet (gh 2.103). Any other failure stays a failure.
+const unreported = /^no (required )?checks reported on the '.*' branch$/m;
 type Pull = {
   number: number;
   url: string;
@@ -123,6 +149,51 @@ export async function publish(
     return pr;
   };
   await guard();
+  // Resume: a write whose step was saved may or may not have reached the
+  // remote. Redo it only where the remote shows it did not happen.
+  if (s.step === "create" && !s.number) {
+    const pulls: { number: number }[] = JSON.parse(
+      await gh(
+        "pr",
+        "list",
+        "--head",
+        ws.branch,
+        "--state",
+        "all",
+        "--json",
+        "number",
+      ),
+    );
+    if (!pulls.length) record("push");
+    else {
+      requireFact(pulls.length === 1, "PR 생성 결과 확인 필요");
+      // view() still requires its repository, branches and the head H.
+      s.number = pulls[0].number;
+    }
+  }
+  if (s.step === "push") {
+    const remote = await remoteRef(ws, ref);
+    if (remote !== s.head) {
+      requireFact(remote === (s.previous ?? ""), "푸시 결과 확인 필요");
+      record("verified");
+    }
+  }
+  if (s.step === "merge" && !s.merge) {
+    // An open PR at H was not merged: from the CI check on, again.
+    if ((await view()).state === "OPEN") record("ci");
+  }
+  if (s.step === "release") {
+    requireFact(tag, "태그 없음");
+    const tagged = await remoteRef(ws, "refs/tags/" + tag);
+    const release = await gh("release", "view", tag, "--json", "tagName").then(
+      () => true,
+      (e: Error) => {
+        if (/^release not found$/m.test(e.message)) return false;
+        throw e;
+      },
+    );
+    if (!tagged && !release) record("merge");
+  }
   if (s.step === "verified") {
     requireFact(
       (await remoteBase(ws, s.head)) === s.base,
@@ -151,6 +222,10 @@ export async function publish(
   }
   if (s.step === "push") {
     requireFact((await remoteRef(ws, ref)) === s.head, "푸시 결과 확인 필요");
+    if (s.pushed !== s.head) {
+      s.pushed = s.head;
+      record("push");
+    }
     if (!s.number) {
       await guard();
       record("create");
@@ -173,7 +248,12 @@ export async function publish(
     }
   }
   if (s.step === "create" || s.step === "push" || s.step === "ci") {
-    const deadline = Date.now() + 30 * 60 * 1000;
+    const started = Date.now();
+    const deadline = started + timing.limit;
+    const wait = async () => {
+      requireFact(Date.now() < deadline, "CI 대기 시간 초과");
+      await delay(timing.poll, undefined, { signal });
+    };
     for (;;) {
       signal.throwIfAborted();
       const pr = await view();
@@ -190,33 +270,45 @@ export async function publish(
         "PR 대상 변경 또는 리뷰 확인 필요",
       );
       record("ci");
-      const checks = async (required: boolean): Promise<Check[]> =>
-        JSON.parse(
-          await gh(
-            "pr",
-            "checks",
-            String(pr.number),
-            ...(required ? ["--required"] : []),
-            "--json",
-            "name,bucket,state",
-          ),
-        );
+      const checks = (required: boolean): Promise<Check[]> =>
+        gh(
+          "pr",
+          "checks",
+          String(pr.number),
+          ...(required ? ["--required"] : []),
+          "--json",
+          "name,bucket,state",
+        ).then(JSON.parse, (e: Error) => {
+          if (unreported.test(e.message)) return [];
+          throw e;
+        });
       const all = await checks(false);
       if (
         all.some((c) => c.bucket === "pending") ||
         pr.mergeStateStatus === "UNKNOWN"
       ) {
-        requireFact(Date.now() < deadline, "CI 대기 시간 초과");
-        await delay(30000, undefined, { signal });
+        await wait();
         continue;
       }
       const required = await checks(true);
+      if (!required.length) {
+        // Checks of a new PR may not be registered yet.
+        requireFact(
+          Date.now() - started < timing.grace,
+          "필수 검사 미확인 · 사용자 확인 필요",
+        );
+        await wait();
+        continue;
+      }
+      // Every required check passes. Others block only when they fail or
+      // are cancelled; a skipped optional check does not.
+      const names = new Set(required.map((c) => c.name));
       requireFact(
-        all.length &&
-          required.length &&
-          [...all, ...required].every(
-            (c) => c.bucket === "pass" && c.state === "SUCCESS",
-          ),
+        [...all, ...required].every((c) =>
+          c.bucket === "pass"
+            ? c.state === "SUCCESS" || !names.has(c.name)
+            : c.bucket === "skipping" && !names.has(c.name),
+        ),
         "CI 실패 또는 필수 검사 미확인",
       );
       s.checks = required.map((c) => c.name);
