@@ -24,6 +24,8 @@ import { Notices } from "./notice";
 import { installMenu } from "./menu";
 import type { Workspace } from "./finish";
 import { fingerprint } from "./build-id";
+import { locate } from "./origin";
+import type { Kept } from "./kept";
 import {
   scopeKey,
   stripAttached,
@@ -42,6 +44,10 @@ type View = ReturnType<typeof Desktop.open>;
 export type Host = ReturnType<typeof supervisor>;
 export interface Router {
   host: Host;
+  // Versions kept for the next launch; only an installed app has them.
+  kept?: Kept;
+  // Why the installed version started instead of the one applied last.
+  notice?: string;
   bind(host: Host): void;
 }
 export const version = __BUILD_ID__;
@@ -76,7 +82,7 @@ async function load(dir: string): Promise<typeof Desktop> {
 }
 export function supervisor(store: string, router: Router, saved?: Transfer) {
   const home = realpathSync(process.cwd());
-  const local = existsSync(join(home, "electron.vite.config.ts"));
+  const { kept } = router;
   // Started from a project folder (npm run dev), that folder is the choice.
   // Started from Finder the process folder is "/", so open the last chosen
   // project, or the home folder until the person picks one.
@@ -84,6 +90,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   const first = usable(home) ? home : (folders[0] ?? homedir());
   function choose(path: string) {
     folders = remember(store, path);
+    origin ??= locate(store, home, folders);
   }
   const prefix = join(
     store,
@@ -121,6 +128,15 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   let dashboard = saved ? !!saved.dashboard : true;
   const scanner = new Scanner(store);
   const registry = new Projects();
+  // This app's own source, where self-update looks for a new version.
+  let origin = locate(store, home, [...folders, ...registered()]);
+  function registered() {
+    try {
+      return registry.list().map((p) => p.root);
+    } catch {
+      return [];
+    }
+  }
   const send = (channel: string, value: unknown) => {
     if (active && !active.win.isDestroyed())
       active.win.webContents.send(channel, value);
@@ -164,14 +180,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
           !autoCheck ||
           !lanes.list.some((item) => item === lane) ||
           (!task.pty && !ended) ||
-          !local ||
-          home !== root ||
+          origin !== root ||
           locked() ||
           process.env.MOLT_CHECK
         )
           return;
         try {
-          const current = fingerprint(home);
+          const current = fingerprint(root);
           if (current !== active.build && current !== lastAttempt)
             void check().catch((err) => abort(String(err)));
         } catch (err) {
@@ -221,10 +236,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   const current = () => lanes.current;
   const keyOf = (lane: ReturnType<typeof create>) =>
     scopeKey(lane.root, lane.session.memory.task, lane.slot);
-  // The lane whose folder is this app's own source, used by self-update.
-  const ownLane = () => lanes.find(home) ?? current();
-  const own = () => ownLane().session;
-  const homeScope = () => keyOf(ownLane());
+  // The lane whose folder is this app's own source, if one is open.
+  const ownLane = () => (origin ? lanes.find(origin) : undefined);
+  const own = () => ownLane()?.session;
+  const homeScope = () => {
+    const lane = ownLane();
+    return lane ? keyOf(lane) : "";
+  };
   const scope = () => keyOf(current());
   const locked = () =>
     phase === "checking" || phase === "preview" || phase === "applying";
@@ -241,7 +259,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         from: source,
         to: target,
         active: active.build,
-        pid: own().pty?.pid,
+        pid: own()?.pty?.pid,
       }) + "\n",
       { mode: 0o600 },
     );
@@ -278,7 +296,6 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         epoch,
         draft: drafts.get(scope()),
         dashboard,
-        home: root === home,
         status: session.status,
         mood: session.mood,
         reason: session.reason,
@@ -291,7 +308,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         contract: session.memory.contract,
         ...view.details(),
         build: view.build,
-        updatable: local && !!lanes.find(home) && !process.env.MOLT_CHECK,
+        updatable: !!origin && !process.env.MOLT_CHECK,
         phase,
         label,
         failure,
@@ -299,6 +316,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         changed,
         autoCheck,
         rollback: !!previous,
+        kept: !previous && !!kept?.next,
         preview: reviewing,
         verified,
         safe: lanes.safe(),
@@ -351,6 +369,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       cleanup(paths.get(view));
       paths.delete(view);
     }
+  }
+  // The next launch starts the version in use now.
+  function keep() {
+    if (!kept) return;
+    const path = paths.get(active);
+    if (path) temporary.delete(path);
+    kept.use(path);
   }
   function abort(reason: string) {
     clearTimeout(timer);
@@ -430,8 +455,9 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       clearTimeout(timer);
       phase = "applied";
       label = "사용 창 검증 대기";
+      keep();
       evidence("activated");
-      own().memory.record(
+      own()?.memory.record(
         "verification",
         "버전 " + target + " 적용 · 사용자 확인 대기",
       );
@@ -439,8 +465,9 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     }
   }
   async function check() {
-    if (locked() || !lanes.find(home) || !local || process.env.MOLT_CHECK)
+    if (locked() || !origin || process.env.MOLT_CHECK)
       throw Error("현재 검증할 수 없습니다");
+    const root = origin;
     phase = "checking";
     failure = "";
     label = "변경 확인";
@@ -448,14 +475,21 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     source = active.build;
     const job = new AbortController();
     controller = job;
-    let staged: string | undefined;
+    // Folders to delete unless the candidate window takes them over.
+    const staged: string[] = [];
+    const hold = (path: string) => {
+      temporary.add(path);
+      staged.push(path);
+      return path;
+    };
     try {
-      target = fingerprint(home);
+      target = fingerprint(root);
       lastAttempt = target;
       if (source === target) throw Error("이미 같은 버전입니다");
-      const shot = snapshot(home);
-      staged = shot.dir;
-      temporary.add(staged);
+      if (!existsSync(join(root, "node_modules")))
+        throw Error("소스 폴더에서 npm ci를 먼저 실행하세요 · " + root);
+      const shot = snapshot(root);
+      hold(shot.dir);
       target = shot.id;
       const old = versions.get(active) ?? {};
       const changes = Array.from(
@@ -472,6 +506,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
             "src/main/bootstrap.ts",
             "src/main/path.ts",
             "src/main/background.ts",
+            "src/main/kept.ts",
             "scripts/hook.mts",
             "package-lock.json",
             "package.json",
@@ -480,7 +515,9 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         )
       )
         throw Error(
-          "시작 코드, 훅 또는 의존성 변경은 전체 재실행이 필요합니다",
+          kept
+            ? "시작 코드, 훅 또는 의존성이 바뀌어 전체 재실행이 필요합니다. npm run package로 다시 만들어 설치하세요"
+            : "시작 코드, 훅 또는 의존성 변경은 전체 재실행이 필요합니다",
         );
       refresh();
       await validate(
@@ -493,10 +530,10 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         job.signal,
       );
       job.signal.throwIfAborted();
-      const desktop = await load(join(shot.dir, "out/main"));
-      const moduleURL = pathToFileURL(
-        join(shot.dir, "out/main/manager.js"),
-      ).href;
+      // An installed app opens the candidate from where later launches will.
+      const dir = kept ? hold(kept.stage(shot.dir, target)) : shot.dir;
+      const desktop = await load(join(dir, "out/main"));
+      const moduleURL = pathToFileURL(join(dir, "out/main/manager.js")).href;
       const manager: typeof import("./index") = await import(
         /* @vite-ignore */ moduleURL
       );
@@ -509,14 +546,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       job.signal.throwIfAborted();
       if (
         desktop.build !== target ||
-        fingerprint(home) !== target ||
+        fingerprint(root) !== target ||
         fingerprint(shot.dir) !== target
       )
         throw Error("검증 도중 코드가 변경됐습니다");
       preview = desktop.open(router.host, store);
       factories.set(preview, manager.supervisor);
-      paths.set(preview, shot.dir);
-      staged = undefined;
+      paths.set(preview, dir);
+      staged.splice(staged.indexOf(dir), 1);
       versions.set(preview, shot.hashes);
       monitor(preview);
       timer = setTimeout(() => abort("후보 창 준비 시간 초과"), 15000);
@@ -524,7 +561,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     } catch (e) {
       if (controller === job) abort(String(e));
     } finally {
-      cleanup(staged);
+      for (const path of staged) cleanup(path);
     }
   }
   async function update(action: string) {
@@ -539,16 +576,22 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       return;
     }
     if (action === "confirm" && phase === "applied") {
-      if (fingerprint(home) !== active.build)
+      if (!origin || fingerprint(origin) !== active.build)
         throw Error("현재 소스와 사용 창이 다릅니다. 새 버전을 검증하세요");
       verified = true;
       label = "사용 창 확인 완료";
       target = active.build;
       evidence("confirmed");
-      own().memory.record(
+      own()?.memory.record(
         "verification",
         "사용자가 실행 창 " + active.build + " 동작 확인",
       );
+      return;
+    }
+    if (action === "revert") {
+      kept?.use();
+      label = "다음 실행부터 설치된 버전으로 시작합니다";
+      evidence("reverted");
       return;
     }
     if (!lanes.safe())
@@ -559,7 +602,11 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     }
     if (action !== "activate" || !preview || phase !== "preview")
       throw Error("후보를 먼저 검증하세요");
-    if (homeScope() !== checkedScope || fingerprint(home) !== target) {
+    if (
+      homeScope() !== checkedScope ||
+      !origin ||
+      fingerprint(origin) !== target
+    ) {
       abort("작업 또는 코드가 변경됐습니다. 다시 검증하세요");
       return;
     }
@@ -585,15 +632,15 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         status: l.session.status,
         draft: drafts.get(keyOf(l)),
       })),
-      goal: session.memory.goal,
-      auto: session.auto,
-      count: session.count,
-      status: session.status,
-      reason: session.reason,
+      goal: session?.memory.goal,
+      auto: session?.auto,
+      count: session?.count,
+      status: session?.status,
+      reason: session?.reason,
       source,
       target,
       at: new Date().toISOString(),
-      handoff: session.memory.handoff(),
+      handoff: session?.memory.handoff(),
     });
     const next = transfer(preview, active);
     drop(previous);
@@ -690,6 +737,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     restored(reason: string) {
       label = "이전 버전 복구";
       failure = reason;
+      keep();
       menu();
       active.win.show();
       replay();
@@ -829,6 +877,9 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       const desktop = await load(import.meta.dirname);
       active = desktop.open(router.host, store);
       factories.set(active, supervisor);
+      const own = kept?.owner(import.meta.dirname);
+      if (own) paths.set(active, own);
+      failure = router.notice ?? "";
       versions.set(active, desktop.sourceHashes);
       monitor(active);
       menu();

@@ -95,6 +95,8 @@ try {
   await instance.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 0;
   });
+  // The app opens on its home screen; goals are written in the work screen.
+  await btn(p, "새 작업").click();
   const files = [join(dir, "package.json"), join(dir, "tsconfig.json")];
   // Answer the native dialogs: this folder, or the two attachments.
   const answer = (folder: string) =>

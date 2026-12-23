@@ -62,31 +62,6 @@
   font-size: 13px;
   white-space: pre-wrap;
 }
-.score {
-  font-size: 20px;
-  font-weight: 650;
-  letter-spacing: -0.3px;
-}
-.diff {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow: auto;
-  padding: 12px 0;
-  border-radius: var(--radius);
-  background: var(--sheet);
-  font: 12px/1.7 var(--mono);
-}
-.diff span {
-  display: block;
-  padding: 0 14px;
-  white-space: pre-wrap;
-}
-.diff [data-line="+"] {
-  background: var(--accent-soft);
-}
-.diff [data-line="-"] {
-  background: var(--bad-soft);
-}
 .timeline {
   flex: 1;
   min-height: 0;

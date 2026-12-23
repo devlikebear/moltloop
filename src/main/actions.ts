@@ -1,7 +1,6 @@
 import { clipboard, dialog, type BrowserWindow } from "electron";
 import { existsSync, realpathSync } from "node:fs";
 import { binary, MISSING } from "./claude";
-import type { PolicyLab } from "./demo";
 import { external, prepare } from "./finish";
 import type { Host } from "./index";
 import { contract, type ActName } from "../shared";
@@ -11,14 +10,11 @@ export type Request = { raw: string; text: string; extra?: unknown };
 export type Tools = {
   host: Host;
   win: BrowserWindow;
-  lab: PolicyLab;
-  // The retry policy source the session runs with.
-  rules: () => string;
   // Add a folder, and a goal it was used for, to the project registry.
   remember: (path: string, goal?: string) => void;
-  // A goal start or a policy experiment is underway.
+  // A goal start is underway.
   busy: () => boolean;
-  // Mark a goal start, which keeps the policy experiment out.
+  // Mark a goal start.
   starting: (on: boolean) => void;
 };
 // Version checks and switches, handled by the manager.
@@ -28,6 +24,7 @@ export const UPDATES = new Set<ActName>([
   "activate",
   "reject",
   "rollback",
+  "revert",
   "confirm",
   "cancel",
 ]);
@@ -47,14 +44,11 @@ export const UNLOCKED = new Set<ActName>([
 ]);
 type Handler = (request: Request) => void | Promise<void>;
 export function actions(tools: Tools): Partial<Record<ActName, Handler>> {
-  const { host, win, lab, busy, remember } = tools;
+  const { host, win, busy, remember } = tools;
   const launch = (resume: boolean) => (request: Request) =>
     run(tools, request, resume);
   const send = (now: boolean) => (request: Request) =>
     host.session.send(request.text, now);
-  const experiment = (name: Parameters<PolicyLab["run"]>[0]) => async () => {
-    if (host.root === realpathSync(process.cwd())) await lab.run(name);
-  };
   return {
     lane({ raw }) {
       if (busy() || host.session.sending) throw Error("입력 처리 중입니다");
@@ -109,26 +103,18 @@ export function actions(tools: Tools): Partial<Record<ActName, Handler>> {
       if (text.trim()) host.session.memory.record("decision", text);
     },
     copy: () => clipboard.writeText(host.session.memory.handoff()),
-    stop() {
-      host.session.stop();
-      lab.abort();
-    },
+    stop: () => host.session.stop(),
     toggle: () => host.session.toggleAuto(),
     suggest: () => host.session.toggleSuggest(),
     now: send(true),
     send: send(false),
-    score: experiment("score"),
-    fix: experiment("fix"),
-    apply: experiment("apply"),
-    discard: experiment("discard"),
-    undo: experiment("undo"),
   };
 }
 // Start a new goal, or resume the last one. Everything that can fail before
 // Claude starts runs first, so a failed start keeps the previous goal and the
 // composer; it never ends without a session or a reason on screen.
 async function run(
-  { host, rules, remember, busy, starting }: Tools,
+  { host, remember, busy, starting }: Tools,
   { raw, text, extra }: Request,
   resume: boolean,
 ) {
@@ -153,7 +139,6 @@ async function run(
       throw Error(
         "원격 저장소를 바꾸는 마무리 정책은 자동 실행 승인을 체크해야 시작합니다",
       );
-    await session.loadPolicy(rules());
     if (goal) {
       // A goal with a wrap-up policy gets its own branch and worktree; the
       // project's checkout is left alone.

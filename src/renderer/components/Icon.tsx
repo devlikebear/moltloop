@@ -14,7 +14,6 @@ const PATHS = {
   stop: "M4.5 4.5h7v7h-7z",
   sidebar: "M2 3h12v10H2zM6 3v10",
   memory: "M3 2.5h8.5a1 1 0 011 1v10H4a1 1 0 01-1-1zM3 11h9.5M6 5.5h3.5",
-  lab: "M6 2h4M6.5 2v4.5L3 13h10L9.5 6.5V2M5 10h6",
   check: "M3 8.5l3.2 3L13 4.5",
   alert: "M8 2l6.5 11.5h-13zM8 6.5v3M8 11.5h.01",
   copy: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",

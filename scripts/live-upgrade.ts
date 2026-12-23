@@ -44,6 +44,7 @@ try {
     dialog.showMessageBoxSync = () => 0;
   });
   await first.getByText("빌드 " + before.slice(0, 8)).waitFor();
+  await first.getByRole("button", { name: "새 작업", exact: true }).click();
   await first
     .locator(".composer textarea")
     .fill(

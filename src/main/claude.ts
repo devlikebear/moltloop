@@ -58,14 +58,6 @@ export function parseStructuredResult(
   if (out === undefined) throw Error(MALFORMED);
   return out;
 }
-export function resultFrom(chunks: string[], code: number | null): string {
-  const event = parseResultEvent(chunks, code);
-  if (typeof event.result !== "string") throw Error(INCOMPLETE);
-  return event.result
-    .trim()
-    .replace(/^\x60{3}[^\n]*\n/, "")
-    .replace(/\s*\x60{3}$/, "");
-}
 export type RunOptions<T> = {
   prompt: string;
   cwd: string;
@@ -78,17 +70,12 @@ export type RunOptions<T> = {
   // Reject with this message when signal aborted the run. Without it the
   // process error is passed through as is.
   cancelMessage?: string;
-  // Fall back to "claude" on PATH instead of failing when no binary was found.
-  fallbackBinary?: boolean;
-  // Reject on a stdin write error instead of waiting for the exit code.
-  strictStdin?: boolean;
   parse: (chunks: string[], code: number | null) => T;
 };
 export function runClaude<T>(options: RunOptions<T>) {
   const { signal, cancelMessage } = options;
   return new Promise<T>((resolve, reject) => {
-    const bin = binary ?? (options.fallbackBinary ? "claude" : undefined);
-    if (!bin) return reject(Error(MISSING));
+    if (!binary) return reject(Error(MISSING));
     const args = ["-p", "--verbose", "--output-format", "stream-json"];
     args.push("--tools", options.tools ?? "");
     if (options.allowedTools !== undefined)
@@ -101,7 +88,7 @@ export function runClaude<T>(options: RunOptions<T>) {
     );
     if (options.schema)
       args.push("--json-schema", JSON.stringify(options.schema));
-    const child = spawn(bin, args, {
+    const child = spawn(binary, args, {
       cwd: options.cwd,
       signal,
       timeout: options.timeout,
@@ -119,7 +106,7 @@ export function runClaude<T>(options: RunOptions<T>) {
         reject(e);
       }
     });
-    child.stdin.on("error", options.strictStdin ? reject : () => {});
+    child.stdin.on("error", () => {});
     child.stdin.end(options.prompt);
   });
 }
@@ -138,18 +125,5 @@ export function claudeStructured(
     cwd: tmpdir(),
     timeout: 120000,
     parse: parseStructuredResult,
-  });
-}
-export function propose(source: string, signal: AbortSignal) {
-  return runClaude({
-    prompt:
-      "Return only complete TypeScript code, no fences. Preserve signature and ok/denied handling. Return replan instead of retry if the last three retryable errors are identical, even in longer sequences. Do not use imports.\n" +
-      source,
-    cwd: tmpdir(),
-    signal,
-    timeout: 300000,
-    fallbackBinary: true,
-    strictStdin: true,
-    parse: (chunks, code) => resultFrom(chunks, code) + "\n",
   });
 }

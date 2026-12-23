@@ -71,16 +71,6 @@ export function Sidebar({
         >
           <Icon name="memory" /> 기억 보기
         </button>
-        {s.home && (
-          <button
-            className="quiet"
-            aria-pressed={tab === "lab"}
-            onClick={() => open("lab")}
-          >
-            <Icon name="lab" /> 정책 실험
-            {s.diff && <i aria-label="검토할 수정안 있음" />}
-          </button>
-        )}
         <small>
           빌드 {s.build?.slice(0, 8) ?? "이전 버전"}
           {s.preview ? " · 미리보기" : ""}

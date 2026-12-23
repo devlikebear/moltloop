@@ -1,10 +1,7 @@
 import { BrowserWindow, dialog, nativeTheme } from "electron";
-import { join, resolve } from "node:path";
-import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { background, keepOff } from "./background";
 import { binary } from "./claude";
-import { Promotion } from "./promote";
-import { PolicyLab } from "./demo";
 import { actions, UNLOCKED, UPDATES } from "./actions";
 import { compose, files, saveImage } from "./attach";
 import { refine, turns } from "./refine";
@@ -55,21 +52,10 @@ export function open(host: Host, store: string) {
     });
     if (answer === 1) e.preventDefault();
   });
-  const policy = new Promotion(resolve("src/policy/retry.ts"), store);
-  // The policy file exists only in the app's own source checkout; a packaged
-  // app runs the policy it was built with.
-  const rules = () =>
-    existsSync(policy.path) ? policy.read() : __POLICY_SOURCE__;
   let error = "";
-  // A goal start is underway; it keeps the policy experiment out.
+  // A goal start is underway.
   let starting = false;
-  const lab: PolicyLab = new PolicyLab(policy, {
-    running: () => host.running() || starting,
-    record: (text) => host.session.memory.record("verification", text),
-    refresh,
-  });
-
-  const isBusy = () => starting || lab.busy;
+  const isBusy = () => starting;
   ipc.handle(
     "pick",
     () =>
@@ -191,8 +177,6 @@ export function open(host: Host, store: string) {
   const handlers = actions({
     host,
     win,
-    lab,
-    rules,
     remember,
     busy: isBusy,
     starting(on) {
@@ -219,8 +203,6 @@ export function open(host: Host, store: string) {
     if (UPDATES.has(name)) {
       if (previewing && name !== "activate" && name !== "reject")
         throw Error("미리보기에서는 실행할 수 없습니다");
-      if (!previewing && lab.pending)
-        throw Error("정책 실험을 먼저 마무리하세요");
       return host.update(name);
     }
     if (host.locked() && !UNLOCKED.has(name))
@@ -250,7 +232,6 @@ export function open(host: Host, store: string) {
     },
   );
   win.once("closed", () => {
-    lab.abort();
     refining?.abort();
     matching?.abort();
   });
@@ -263,9 +244,6 @@ export function open(host: Host, store: string) {
       installed: !!binary,
       error,
       busy: isBusy(),
-      score: lab.score,
-      diff: lab.diff(),
-      undo: policy.available,
     }),
   };
 }
