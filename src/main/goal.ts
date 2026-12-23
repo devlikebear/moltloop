@@ -34,3 +34,38 @@ export function keys(text: string, now: boolean) {
     throw Error("한 줄로 입력하세요");
   return [text, now ? "\x18\x13" : "\r"];
 }
+// The instruction that starts Claude Code for a goal.
+export const START =
+  "Work on the current goal supplied by Moltloop. If context is unavailable respond BLOCKED: missing goal.";
+export const RESUME =
+  "Resume the current goal from the Moltloop context. Check actual files first.";
+// About this many characters of the goal name the session.
+export const SUMMARY = 60;
+// The goal's first non-empty line, trimmed and cut near SUMMARY characters.
+export function summarize(goal: string) {
+  const line =
+    goal
+      .split(/\r?\n/)
+      .map((l) => l.replace(/\s+/g, " ").trim())
+      .find(Boolean) ?? "";
+  const chars = Array.from(line);
+  return chars.length > SUMMARY
+    ? chars.slice(0, SUMMARY).join("").trimEnd() + "…"
+    : line;
+}
+// The first prompt: a label that tells Moltloop's sessions apart in Claude
+// Code's session list, then the unchanged instruction. No goal, no label.
+export function opening(task: number, goal: string, resume: boolean) {
+  const instruction = resume ? RESUME : START;
+  const summary = summarize(goal);
+  if (!summary) return instruction;
+  return (
+    "[Moltloop #" +
+    task +
+    (resume ? " 이어서" : "") +
+    "] " +
+    summary +
+    "\n" +
+    instruction
+  );
+}

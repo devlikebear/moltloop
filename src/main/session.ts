@@ -6,7 +6,7 @@ import { binary } from "./claude";
 import { Memory } from "./memory";
 import { decide } from "../policy/retry";
 import { createHash } from "node:crypto";
-import { automatic, keys, LIMIT, next, retryDelay } from "./goal";
+import { automatic, keys, LIMIT, next, opening, retryDelay } from "./goal";
 import { verify, summary, feedback } from "./verify";
 import {
   inspect,
@@ -652,9 +652,7 @@ export class Session {
           "--settings",
           JSON.stringify(settings(command, this.allowed())),
           "--",
-          resume
-            ? "Resume the current goal from the Moltloop context. Check actual files first."
-            : "Work on the current goal supplied by Moltloop. If context is unavailable respond BLOCKED: missing goal.",
+          opening(this.memory.task, this.memory.goal, resume),
         ],
         {
           cwd: root,
