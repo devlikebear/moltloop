@@ -253,6 +253,7 @@ export type ActName =
   | "activate"
   | "reject"
   | "rollback"
+  | "revert"
   | "confirm"
   | "cancel"
   | "lane"
@@ -269,11 +270,6 @@ export type ActName =
   | "suggest"
   | "now"
   | "send"
-  | "score"
-  | "fix"
-  | "apply"
-  | "discard"
-  | "undo"
   // Home dashboard: show it, go back to the work screen, open an item's
   // folder and slot (optionally resuming it), create new work, delete a draft.
   | "home"
@@ -281,15 +277,11 @@ export type ActName =
   | "open"
   | "create"
   | "forget";
-// The window's own part of the state: Claude installation, the last error,
-// and the retry policy experiment.
+// The window's own part of the state: Claude installation and the last error.
 export type WindowDetails = {
   installed: boolean;
   error: string;
   busy: boolean;
-  score: string;
-  diff: string;
-  undo: boolean;
 };
 export type AppState = WindowDetails & {
   root: string;
@@ -305,7 +297,6 @@ export type AppState = WindowDetails & {
   draft?: Draft;
   // The home dashboard is shown instead of the work screen.
   dashboard: boolean;
-  home: boolean;
   status: string;
   mood: Mood;
   reason: string;
@@ -326,6 +317,8 @@ export type AppState = WindowDetails & {
   changed: string[];
   autoCheck: boolean;
   rollback: boolean;
+  // Later launches start a version applied here, not the installed one.
+  kept: boolean;
   preview: boolean;
   verified: boolean;
   safe: boolean;

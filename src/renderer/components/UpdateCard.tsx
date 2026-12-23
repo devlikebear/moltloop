@@ -1,7 +1,7 @@
 import type { AppState } from "../../shared";
 import type { Act } from "../ui";
 // Checking, reviewing and switching to a new version of this app, shown when
-// Moltloop runs from its own source.
+// Moltloop knows where its own source is.
 export function UpdateCard({ s, act }: { s: AppState; act: Act }) {
   if (!s.updatable) return null;
   const button = (
@@ -54,6 +54,10 @@ export function UpdateCard({ s, act }: { s: AppState; act: Act }) {
             {button("새 버전 검증", "check")}
             {s.rollback &&
               button("이전 버전 복구", "rollback", { disabled: !s.safe })}
+            {s.kept &&
+              button("설치된 버전으로 되돌리기", "revert", {
+                title: "다음 실행부터 설치된 앱의 버전으로 시작합니다",
+              })}
             <label className="switch">
               <input
                 type="checkbox"

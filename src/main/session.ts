@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, type IPty } from "node-pty";
 import { binary } from "./claude";
 import { Memory } from "./memory";
-import { compilePolicy } from "./replay";
+import { decide } from "../policy/retry";
 import { createHash } from "node:crypto";
 import { automatic, keys, LIMIT, next, retryDelay } from "./goal";
 import { verify, summary, feedback } from "./verify";
@@ -74,7 +74,6 @@ export class Session {
     this.sending = false;
     this.reason = old.reason;
     this.failures = [...old.failures];
-    this.decide = old.decide;
     this.root = old.root;
     // Timers belong to the old manager. Re-arm the pending step here.
     const pending = old.pending?.kind;
@@ -87,11 +86,6 @@ export class Session {
     this.channel.owner = this;
   }
   private failures: string[] = [];
-  private decide?: (history: string[]) => string;
-  async loadPolicy(source: string) {
-    this.decide = await compilePolicy(source);
-    this.failures = [];
-  }
   pty?: IPty;
   root = "";
   // Running the agreed verification commands after a DONE.
@@ -397,7 +391,7 @@ export class Session {
             createHash("sha256").update(last.trim()).digest("hex"),
           );
           const strategy =
-            this.decide?.(this.failures) === "replan"
+            decide(this.failures) === "replan"
               ? "Change approach. The last three attempts repeated the same result. Identify a different fix before proceeding. "
               : "";
           const reason =
@@ -635,6 +629,7 @@ export class Session {
       quote(path);
     this.halt();
     this.root = root;
+    this.failures = [];
     this.auto = true;
     this.count = 0;
     this.dirty = false;

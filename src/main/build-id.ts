@@ -4,7 +4,6 @@ import { join } from "node:path";
 export const inputs = [
   "src",
   "tests",
-  "fixtures",
   "scripts",
   "electron.vite.config.ts",
   "vitest.config.ts",
@@ -12,6 +11,20 @@ export const inputs = [
   "package-lock.json",
   "tsconfig.json",
 ];
+// The app's own version number does not change what it does: a release that
+// only bumps it is the same build, and needs no reinstall.
+function content(file: string, path: string) {
+  const data = readFileSync(path);
+  if (file !== "package.json" && file !== "package-lock.json") return data;
+  try {
+    const json = JSON.parse(data.toString());
+    delete json.version;
+    delete json.packages?.[""]?.version;
+    return JSON.stringify(json);
+  } catch {
+    return data;
+  }
+}
 export function manifest(root: string) {
   const hashes: Record<string, string> = {};
   function add(file: string) {
@@ -22,7 +35,7 @@ export function manifest(root: string) {
       for (const child of readdirSync(path).sort()) add(join(file, child));
     else if (stat.isFile())
       hashes[file] = createHash("sha256")
-        .update(readFileSync(path))
+        .update(content(file, path))
         .digest("hex");
     else throw Error("지원하지 않는 경로 " + file);
   }

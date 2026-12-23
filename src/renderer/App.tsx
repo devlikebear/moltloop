@@ -15,7 +15,6 @@ import { Notices } from "./components/Notices";
 import { Compose } from "./components/Compose";
 import { GoalBar, Work } from "./components/Work";
 import { MemoryDrawer } from "./components/MemoryDrawer";
-import { LabDrawer } from "./components/LabDrawer";
 import type { Tab } from "./components/Drawer";
 import { Icon } from "./components/Icon";
 import { Dashboard } from "./components/Dashboard";
@@ -224,7 +223,6 @@ function Workspace({
           write={(note) => f.patch({ note })}
         />
       )}
-      {tab === "lab" && <LabDrawer s={s} act={act} close={close} />}
     </div>
   );
 }

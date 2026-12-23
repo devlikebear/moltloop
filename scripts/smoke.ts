@@ -4,7 +4,6 @@ import {
   writeFileSync,
   readFileSync,
   mkdirSync,
-  cpSync,
   existsSync,
   realpathSync,
   rmSync,
@@ -15,12 +14,6 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { launch, offScreen } from "./launch";
 const dir = mkdtempSync(join(tmpdir(), "molt-smoke-"));
-mkdirSync(join(dir, "src/policy"), { recursive: true });
-cpSync("fixtures/initial.txt", join(dir, "src/policy/retry.ts"));
-const fixed = readFileSync("fixtures/initial.txt", "utf8").replace(
-  "return 'retry'",
-  "return history.slice(-3).filter(x => x === last).length === 3 ? 'replan' : 'retry'",
-);
 writeFileSync(
   join(dir, "claude"),
   `#!/usr/bin/env node
@@ -38,10 +31,6 @@ if(process.argv.includes('--json-schema')){
   console.log(JSON.stringify({type:'result',subtype:'success',is_error:false,structured_output:{reply:'question '+turns+'?\\n\\n1. **pick** \\x60npm test\\x60\\n2. or not',goal:turns>1?'smoke goal parallel refined':'draft goal',criteria:['refined criterion'],checks:turns>1?['test -d .']:[],allow:turns>1?['Bash(npm i -D smoke-pkg)']:[],ready:turns>1}}))
  })
  return
-}
-if(process.argv.includes('-p')){
- process.stdin.resume()
- console.log(JSON.stringify({type:'result',subtype:'success',result:${JSON.stringify(fixed)}}));process.exit()
 }
 const {hooks}=JSON.parse(process.argv[3])
 function run(name,data){
@@ -123,7 +112,6 @@ const create = async (p: Page) => {
   await p.getByRole("button", { name: "새 작업", exact: true }).click();
   await p.locator(".home").waitFor({ state: "detached" });
 };
-const live = process.argv.includes("--live-policy");
 const instance = await launch({
   cwd: dir,
   args: [resolve("."), "--user-data-dir=" + join(dir, "data")],
@@ -131,14 +119,14 @@ const instance = await launch({
     ...process.env,
     // The project registry and new projects stay inside the smoke folder.
     MOLTLOOP_HOME: dir,
-    PATH: live ? process.env.PATH! : dir + ":" + process.env.PATH,
+    PATH: dir + ":" + process.env.PATH,
   },
 });
 try {
   const p = await instance.firstWindow();
   p.on("console", (m) => console.log(m.text().slice(0, 200)));
   p.on("pageerror", (e) => console.log(e.message));
-  p.setDefaultTimeout(live ? 90000 : 8000);
+  p.setDefaultTimeout(8000);
   // The sidebar repeats each session's status; assert against the shown lane.
   const view = p.locator("main");
   const click = (s: string) =>
@@ -190,7 +178,7 @@ try {
     .waitFor();
   assert.equal(await p.locator(".steps").count(), 0);
   await create(p);
-  if (!live) {
+  {
     const shot = join(dir, "shot one.png"),
       spec = join(dir, "spec.md");
     writeFileSync(shot, "png");
@@ -447,7 +435,10 @@ try {
     await rows.getByText(/smoke.terminal.ready/).waitFor();
     assert.equal(await p.locator(".lane[data-active]").count(), 2);
     rmSync(join(second, "ask-permission"));
-    await view.locator(".goalbar").getByText(/· Bash$/).waitFor();
+    await view
+      .locator(".goalbar")
+      .getByText(/· Bash$/)
+      .waitFor();
     await p
       .locator(".lane button[aria-pressed]", { hasText: "molt-smoke" })
       .click();
@@ -484,7 +475,7 @@ try {
     assert.equal(await p.locator(".chips li").count(), 0);
     assert.ok(!existsSync(join(second, "typed.txt")));
     assert.equal(await p.locator(".lane[data-active]").count(), 2);
-    // Stop and close the parallel lane so the policy experiment can run.
+    // Stop and close the parallel lane before the relaunch.
     await p
       .locator(".lane button[aria-pressed]", { hasText: "second" })
       .click();
@@ -509,17 +500,6 @@ try {
     await p.keyboard.press("Escape");
     await p.locator(".drawer").waitFor({ state: "detached" });
     await p.reload();
-    // A resume that fails before Claude starts keeps its reason on screen,
-    // though the window remounts, and works again once the cause is gone.
-    const rules = join(dir, "src/policy/retry.ts"),
-      valid = readFileSync(rules, "utf8");
-    writeFileSync(rules, "export const broken: Missing = 1;");
-    await click("이어서 실행");
-    await p.locator(".notice", { hasText: "Missing" }).waitFor();
-    await p.reload();
-    await p.locator(".notice", { hasText: "Missing" }).waitFor();
-    assert.equal(await p.locator(".lane[data-active]").count(), 0);
-    writeFileSync(rules, valid);
     await click("이어서 실행");
     await view.getByText(/후속 지시/).waitFor();
     await p.getByRole("button", { name: "종료", exact: true }).click();
@@ -535,24 +515,6 @@ try {
     await p.getByRole("button", { name: "종료", exact: true }).click();
     await ended();
   }
-  await click("정책 실험");
-  await click("Claude로 개선");
-  await click("로컬에 적용");
-  await p.locator(".score", { hasText: "적용 완료" }).waitFor();
-  assert.match(
-    readFileSync(join(dir, "src/policy/retry.ts"), "utf8"),
-    /replan/,
-  );
-  await p.reload();
-  await click("정책 실험");
-  await click("검증만 실행");
-  await p.getByText("4/4", { exact: true }).waitFor();
-  await click("되돌리기");
-  await p.locator(".score", { hasText: "복원 완료" }).waitFor();
-  assert.equal(
-    readFileSync(join(dir, "src/policy/retry.ts"), "utf8"),
-    readFileSync("fixtures/initial.txt", "utf8"),
-  );
   await offScreen(instance);
   console.log("PASS", dir);
 } catch (e) {
@@ -566,7 +528,7 @@ try {
 } finally {
   await instance.close();
 }
-if (!live) {
+{
   // Fully quit and relaunched: lanes are not restored, but home still lists
   // the stopped work of every folder, including the second parallel goal in
   // the same folder, and opens it in its own folder and slot.
@@ -645,7 +607,7 @@ if (!live) {
   }
   console.log("PASS restart home");
 }
-if (!live) {
+{
   // A launch from Finder starts in "/": the project folder is chosen before
   // a goal can be written, and the next launch reopens it.
   const project = join(dir, "finder project");
@@ -822,7 +784,7 @@ exec /bin/sh -c "$c"
   }
   console.log("PASS finder launch");
 }
-if (!live) {
+{
   // A goal with a wrap-up policy works on its own branch in a worktree and
   // is finished only once its commit is merged and the worktree is removed.
   const project = join(dir, "git project"),

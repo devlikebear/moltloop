@@ -25,9 +25,6 @@ test("active policy directs actual stop hook to replan after three repeated fail
     () => {},
     () => {},
   );
-  await s.loadPolicy(
-    "export function decide(h:string[]):string{return h.length>=3?'replan':'retry'}",
-  );
   const event = { event: "Stop", last: "same error" };
   s.hook(event);
   s.hook(event);

@@ -4,6 +4,9 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
+    // The git tests take seconds, and longer while a self-update checks a new
+    // version beside running sessions.
+    testTimeout: 20000,
     exclude: [
       ".claude/**",
       ".moltloop/**",

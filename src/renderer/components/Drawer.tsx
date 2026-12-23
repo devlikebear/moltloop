@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Icon } from "./Icon";
-export type Tab = "" | "memory" | "lab";
+export type Tab = "" | "memory";
 // A modal panel at the side. The native dialog keeps focus inside, closes
 // on Esc and returns focus to where it was.
 export function Drawer({

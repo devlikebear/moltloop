@@ -7,6 +7,8 @@ export function launch(options: {
   cwd: string;
   args: string[];
   env?: NodeJS.ProcessEnv;
+  // A packaged app instead of the development one.
+  executablePath?: string;
 }) {
   return electron.launch({
     ...options,

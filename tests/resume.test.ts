@@ -99,16 +99,15 @@ test("resume after a relaunch starts Claude with the saved goal", async () => {
   expect(app.session.pty).toBeTruthy();
   expect(app.session.memory.handoff()).toContain("saved goal");
 });
-// The reported bug: the packaged app could not compile the retry policy, and
-// the window remounted by the failed resume cleared the only trace of it.
+// The reported bug: the window remounted by a failed resume cleared the only
+// trace of why it failed.
 test("a failed resume keeps its reason through the window's remount", async () => {
   const app = launch("saved goal");
-  app.session.loadPolicy = () =>
-    Promise.reject(Error("Cannot find global type 'Array'"));
+  app.session.policy = () => ({ ws: { path: "/gone" } }) as never;
   expect(await app.act("resume")).toBe(false);
   await app.act("init");
   await app.act("ready");
-  expect(app.error()).toContain("Cannot find global type");
+  expect(app.error()).toContain("워크트리)가 없습니다 · /gone");
   expect(fake.spawn).not.toHaveBeenCalled();
   expect(app.resetTerminal).not.toHaveBeenCalled();
 });
