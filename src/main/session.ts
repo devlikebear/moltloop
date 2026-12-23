@@ -18,8 +18,13 @@ import {
   type Workspace,
 } from "./finish";
 import { approval, external } from "./finish";
-import { publish, remoteBase, reverified } from "./publish";
-import { validateRemote, type Finish, type Mood } from "../shared";
+import { evidence, landed, publish, remoteBase, reverified } from "./publish";
+import {
+  PUBLICATION_STEPS,
+  validateRemote,
+  type Finish,
+  type Mood,
+} from "../shared";
 // Status suffix while Claude Code's suggested next prompt is being offered.
 const AWAITING = " · 추천 프롬프트 대기";
 const STARTING = "시작 중 · 터미널 확인";
@@ -659,15 +664,7 @@ export class Session {
             publication,
             (state) => {
               this.memory.savePublication(state);
-              this.status = {
-                verified: "검증 완료",
-                push: "푸시 확인",
-                create: "PR 생성 확인",
-                ci: "CI 및 리뷰 확인",
-                merge: "병합 확인",
-                release: "릴리즈 확인",
-                done: "원격 확인 완료",
-              }[state.step];
+              this.status = PUBLICATION_STEPS[state.step];
               this.refresh();
             },
             job.signal,
@@ -694,17 +691,30 @@ export class Session {
         "verification",
         "마무리 정리 · 워크트리와 브랜치 " + ws.branch + " 삭제",
       );
+      this.memory.record(
+        "verification",
+        evidence(ws, head, this.memory.publication, contract.tag),
+      );
       this.memory.finish(this.status);
       this.memory.record("state", this.status);
       this.running = false;
       this.onBoundary?.(true);
     } catch (e) {
       const why = (e as Error).message.split("\n")[0].slice(0, 200);
-      this.status = cleaning
-        ? "마무리 정리 실패 · 사용자 확인 필요"
-        : "마무리 중단 · 사용자 확인 필요";
+      this.status = [
+        cleaning ? "마무리 정리 실패" : "마무리 중단",
+        ...landed(this.memory.publication, this.memory.contract.tag),
+        "사용자 확인 필요",
+      ].join(" · ");
       this.reason = (cleaning ? "정리 실패: " : "") + why;
-      this.memory.record("state", this.status + " · " + why);
+      // What a command printed is shown, not recorded. A SyntaxError quotes
+      // the output it could not read.
+      const printed =
+        e instanceof SyntaxError || (e as { printed?: boolean }).printed;
+      this.memory.record(
+        "state",
+        this.status + " · " + (printed ? "명령 실패" : why),
+      );
     } finally {
       this.closing = undefined;
       this.running = false;

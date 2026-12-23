@@ -39,6 +39,8 @@ function fixture() {
   const state = {
     head: H,
     pushed: "",
+    // The remote base branch now; pr.baseRefOid only follows a new head.
+    base: B,
     created: false,
     merged: false,
     tag: "",
@@ -61,6 +63,7 @@ function fixture() {
   };
   const checks: Check[] = [{ name: "unit", bucket: "pass", state: "SUCCESS" }];
   let queries = 0;
+  const hooks = { onQuery: () => {} };
   vi.mocked(repository).mockResolvedValue("a/b");
   vi.mocked(inspect).mockImplementation(async () => ({
     ok: true,
@@ -74,7 +77,7 @@ function fixture() {
       const sha = cmd.includes("tags/")
         ? state.tag
         : cmd.includes("refs/heads/main")
-          ? B
+          ? state.base
           : state.pushed;
       return sha ? sha + "\t" + args.at(-1) : "";
     }
@@ -114,9 +117,14 @@ function fixture() {
     }
     if (cmd.startsWith("gh pr checks")) {
       if (fail.has("checks")) throw Error("HTTP 401: Bad credentials");
+      hooks.onQuery();
       const required = cmd.includes("--required");
       const list =
-        queries++ < state.late ? [] : required ? (state.required ?? checks) : checks;
+        queries++ < state.late
+          ? []
+          : required
+            ? (state.required ?? checks)
+            : checks;
       if (!list.length)
         throw Error(
           "no " +
@@ -154,6 +162,7 @@ function fixture() {
   });
   const signal = new AbortController();
   return {
+    hooks,
     writes,
     leases,
     pr,
@@ -165,7 +174,11 @@ function fixture() {
     lose,
     run: (
       finish: "pr" | "merge" | "release" = "release",
-      from: Publication = saved.at(-1) ?? { head: H, base: B, step: "verified" },
+      from: Publication = saved.at(-1) ?? {
+        head: H,
+        base: B,
+        step: "verified",
+      },
     ) =>
       publish(
         ws,
@@ -366,9 +379,26 @@ test("an unsent push resumed after the base moved stops where it can be repaired
   f.fail.add("push");
   await expect(f.run()).rejects.toThrow();
   f.fail.delete("push");
-  await expect(
-    f.run("pr", { ...f.saved.at(-1)!, base: X }),
-  ).rejects.toThrow("기준 브랜치 변경");
+  await expect(f.run("pr", { ...f.saved.at(-1)!, base: X })).rejects.toThrow(
+    "기준 브랜치 변경",
+  );
   expect(repairable(f.saved.at(-1)!)).toBe(true);
   expect(f.writes).toEqual(["push"]);
+});
+test("a base moved after the pull request opened stops at ci though gh still reports the old one", async () => {
+  const f = fixture();
+  f.state.late = 1;
+  f.hooks.onQuery = () => {
+    f.state.base = X;
+  };
+  await expect(f.run()).rejects.toThrow("기준 브랜치 변경");
+  expect(f.writes).toEqual(["push", "pr"]);
+  expect(repairable(f.saved.at(-1)!)).toBe(true);
+});
+test("a base moved just before the pull request opened stops where it can be repaired", async () => {
+  const f = fixture();
+  f.pr.baseRefOid = X;
+  await expect(f.run()).rejects.toThrow("PR 대상 변경");
+  expect(f.writes).toEqual(["push", "pr"]);
+  expect(repairable(f.saved.at(-1)!)).toBe(true);
 });

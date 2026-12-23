@@ -72,7 +72,13 @@ export function exec(
               code: "ENOENT",
             }),
           );
-        reject(Error((stderr || stdout || String(err)).trim().slice(-800)));
+        // printed: the message is the command's output, not Moltloop's words.
+        reject(
+          Object.assign(
+            Error((stderr || stdout || String(err)).trim().slice(-800)),
+            { printed: true },
+          ),
+        );
       },
     ),
   );

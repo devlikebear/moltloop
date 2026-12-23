@@ -1,13 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { exec, repository, inspect, type Workspace } from "./finish";
-import type { Finish } from "../shared";
+import type { Finish, PublicationStep } from "../shared";
 
 // The step is saved BEFORE a write. On recovery an uncertain write can
 // only be reconciled by reading its result, never blindly sent twice.
 export type Publication = {
   head: string;
   base: string;
-  step: "verified" | "push" | "create" | "ci" | "merge" | "release" | "done";
+  step: PublicationStep;
   number?: number;
   merge?: string;
   checks?: string[];
@@ -17,7 +17,11 @@ export type Publication = {
   pushed?: string;
 };
 // Polling intervals, replaced in tests.
-export const timing = { poll: 30000, grace: 5 * 60 * 1000, limit: 30 * 60 * 1000 };
+export const timing = {
+  poll: 30000,
+  grace: 5 * 60 * 1000,
+  limit: 30 * 60 * 1000,
+};
 // The record a new verification of head starts from.
 export function reverified(
   prior: Publication | undefined,
@@ -36,6 +40,38 @@ export function reverified(
 // A stop at this step may be fixed by Claude and verified again.
 export const repairable = (p: Publication) =>
   p.step === "verified" || p.step === "ci";
+// What a finished wrap-up can be checked against later, on one line: only the
+// facts that apply to its policy.
+export function evidence(
+  ws: Workspace,
+  head: string,
+  p?: Publication,
+  tag?: string,
+) {
+  return [
+    "마무리 증거",
+    "검증 커밋 " + head,
+    p?.number && ws.repo + " PR #" + p.number + " → " + ws.base,
+    p?.checks?.length && "필수 검사 " + p.checks.join(", "),
+    p?.merge && "병합 커밋 " + p.merge,
+    p?.merge && tag && "릴리즈 " + tag,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+// Remote work that is already finished, shown when a later step fails.
+export function landed(p?: Publication, tag?: string) {
+  if (!p) return [];
+  const done = p.step === "done";
+  return [
+    p.merge
+      ? "PR #" + p.number + " 병합 완료"
+      : done
+        ? "PR #" + p.number + " 열림"
+        : "",
+    p.merge && done && tag ? "릴리즈 " + tag + " 게시 완료" : "",
+  ].filter(Boolean);
+}
 const oid = /^[0-9a-f]{40}$/;
 function requireFact(value: unknown, why: string): asserts value {
   if (!value) throw Error(why);
@@ -263,13 +299,14 @@ export async function publish(
         record("done");
         return;
       }
+      // Saved before the conditions, so a stop on one can be repaired.
+      record("ci");
       requireFact(
         pr.baseRefOid === s.base &&
           pr.isDraft === false &&
           ["", "APPROVED"].includes(pr.reviewDecision),
         "PR 대상 변경 또는 리뷰 확인 필요",
       );
-      record("ci");
       const checks = (required: boolean): Promise<Check[]> =>
         gh(
           "pr",
@@ -321,6 +358,12 @@ export async function publish(
           latest.isDraft === false &&
           ["", "APPROVED"].includes(latest.reviewDecision),
         "PR 병합 조건 변경",
+      );
+      // baseRefOid is the base as of the pull request's last update, not now:
+      // only the remote branch itself tells whether it has moved since.
+      requireFact(
+        (await remoteRef(ws, "refs/heads/" + ws.base)) === s.base,
+        "기준 브랜치 변경 · 재검증 필요",
       );
       record("merge");
       // Conditional REST merge cannot silently enqueue an automatic merge.

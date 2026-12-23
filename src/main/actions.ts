@@ -183,7 +183,8 @@ async function run(
           repairable(memory.publication) &&
           (
             await dialog.showMessageBox(win, {
-              message: "멈춘 마무리 확인을 다시 할까요? 기준 브랜치가 바뀌었으면 수정 후 재검증하세요",
+              message:
+                "멈춘 마무리 확인을 다시 할까요? 기준 브랜치가 바뀌었으면 수정 후 재검증하세요",
               buttons: ["재조회", "수정 후 재검증", "취소"],
               cancelId: 2,
             })

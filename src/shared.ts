@@ -204,6 +204,37 @@ export type LaneSummary = {
   active: boolean;
   current: boolean;
 };
+// The steps of a remote wrap-up, as shown to the person.
+export const PUBLICATION_STEPS = {
+  verified: "검증 완료",
+  push: "푸시 확인",
+  create: "PR 생성 확인",
+  ci: "CI 및 리뷰 확인",
+  merge: "병합 확인",
+  release: "릴리즈 확인",
+  done: "원격 확인 완료",
+};
+export type PublicationStep = keyof typeof PUBLICATION_STEPS;
+// A stored remote wrap-up state in words. The stored JSON never reaches the
+// screen, even when it was cut short or cannot be read.
+export function publicationText(stored: string) {
+  try {
+    const { state } = JSON.parse(stored);
+    const step = PUBLICATION_STEPS[state.step as PublicationStep];
+    if (step)
+      return [
+        "원격 마무리",
+        step,
+        state.head && "검증 커밋 " + state.head,
+        state.number && "PR #" + state.number,
+        state.checks?.length && "필수 검사 " + state.checks.join(", "),
+        state.merge && "병합 커밋 " + state.merge,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+  } catch {}
+  return "원격 마무리 · 기록을 읽을 수 없음";
+}
 // One recorded event of a project's memory.
 export type HistoryEntry = {
   time: string;

@@ -9,6 +9,8 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,6 +18,9 @@ import { join } from "node:path";
 import { approval, prepare } from "../src/main/finish";
 import { Memory } from "../src/main/memory";
 import { Session } from "../src/main/session";
+import { repairable, timing } from "../src/main/publish";
+import { Scanner } from "../src/main/dashboard";
+import { chapters } from "../src/renderer/history";
 import type { Contract } from "../src/shared";
 const dir = () => realpathSync(mkdtempSync(join(tmpdir(), "molt-remote-")));
 const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
@@ -42,7 +47,17 @@ beforeAll(() => {
     `#!/bin/sh
 FAKE="\${PWD%%/project*}"
 case " $* " in *" remote get-url "*) exec ${real} "$@";; esac
-case "$1" in push) echo "$*" | grep -q ' :refs' && echo delete >> "$FAKE/log" || echo push >> "$FAKE/log";; esac
+case "$1" in push)
+  if echo "$*" | grep -q ' :refs'; then
+    if [ -f "$FAKE/keep" ]; then echo "remote says no" >&2; exit 1; fi
+    echo delete >> "$FAKE/log"
+  else
+    echo push >> "$FAKE/log"
+    # GitHub refreshes a pull request's baseRefOid when its head changes, not
+    # when the base branch moves.
+    ${real} -C "$FAKE/origin" rev-parse refs/heads/main > "$FAKE/base"
+  fi;;
+esac
 exec ${real} -c "url.$FAKE/origin.insteadOf=${URL}" "$@"
 `,
     { mode: 0o755 },
@@ -69,7 +84,7 @@ const cmd = args.slice(0, 2).join(" ");
 const url = "https://github.com/a/b/pull/7";
 const pull = () => ({
   number: 7, url, state: s.pr.merge ? "MERGED" : "OPEN", isCrossRepository: false, isDraft: false,
-  headRefName: s.pr.branch, headRefOid: s.pr.head, baseRefName: s.pr.base, baseRefOid: s.pr.merge ? s.pr.old : sha("refs/heads/" + s.pr.base),
+  headRefName: s.pr.branch, headRefOid: s.pr.head, baseRefName: s.pr.base, baseRefOid: readFileSync(dir + "/base", "utf8").trim(),
   mergeCommit: s.pr.merge ? { oid: s.pr.merge } : null, mergeStateStatus: "CLEAN", reviewDecision: "",
 });
 // An open pull request follows its branch.
@@ -77,6 +92,7 @@ if (s.pr && !s.pr.merge) s.pr.head = sha("refs/heads/" + s.pr.branch) || s.pr.he
 if (cmd === "auth status") process.exit(0);
 else if (cmd === "pr create") {
   if (s.pr) fail("a pull request already exists");
+  writeFileSync(dir + "/base", sha("refs/heads/" + at("--base")));
   write("create", () => { s.pr = { branch: at("--head"), base: at("--base"), head: sha("refs/heads/" + at("--head")) }; });
   console.log(url);
 } else if (cmd === "pr view") {
@@ -91,8 +107,8 @@ else if (cmd === "pr checks") {
   if (!args.includes("sha=" + s.pr.head)) fail("Head branch was modified");
   if (s.pr.merge) fail("already merged");
   write("merge", () => {
-    s.pr.old = sha("refs/heads/" + s.pr.base);
-    s.pr.merge = git("-c", "user.name=gh", "-c", "user.email=gh@example.com", "commit-tree", s.pr.head + "^{tree}", "-p", s.pr.old, "-m", "squash");
+    const old = sha("refs/heads/" + s.pr.base);
+    s.pr.merge = git("-c", "user.name=gh", "-c", "user.email=gh@example.com", "commit-tree", s.pr.head + "^{tree}", "-p", old, "-m", "squash");
     git("update-ref", "refs/heads/" + s.pr.base, s.pr.merge);
   });
   console.log(JSON.stringify({ merged: true, sha: s.pr.merge }));
@@ -108,6 +124,7 @@ else if (cmd === "pr checks") {
   path = process.env.PATH!;
   process.env.PATH = bin + ":" + path;
   Session.closeDelay = 0;
+  timing.poll = 50;
 });
 afterAll(() => {
   process.env.PATH = path;
@@ -120,11 +137,14 @@ async function goal(finish: "pr" | "merge" | "release", checks = ["true"]) {
       checks: [{ name: "unit", bucket: "pass", state: "SUCCESS" }],
     }),
   );
-  const save = (change: Partial<Fake>) =>
+  // Replaced in one step: a waiting run may be reading it.
+  const save = (change: Partial<Fake>) => {
     writeFileSync(
-      join(state, "gh"),
+      join(state, "gh.new"),
       JSON.stringify({ ...load(state), ...change }),
     );
+    renameSync(join(state, "gh.new"), join(state, "gh"));
+  };
   const writes = () =>
     existsSync(join(state, "log"))
       ? readFileSync(join(state, "log"), "utf8").trim().split("\n")
@@ -150,7 +170,8 @@ async function goal(finish: "pr" | "merge" | "release", checks = ["true"]) {
   };
   const ws = await prepare(root, 1, "goal", finish);
   ws.approval = approval(ws, agreed);
-  const m = new Memory(dir(), root);
+  const store = dir();
+  const m = new Memory(store, root);
   m.start("goal", agreed, ws);
   const s = new Session(
     m,
@@ -189,8 +210,18 @@ async function goal(finish: "pr" | "merge" | "release", checks = ["true"]) {
     s.resumePublication();
     await settled();
   };
+  // Someone else's commit lands on the remote base branch.
+  const moveBase = () => {
+    const sha = origin(
+      ...["-c", "user.name=x", "-c", "user.email=x@example.com"],
+      ...["commit-tree", "main^{tree}", "-p", "main", "-m", "other"],
+    );
+    origin("update-ref", "refs/heads/main", sha);
+    return sha;
+  };
   return {
-    ...{ s, m, ws, root, commit, done, resume },
+    ...{ s, m, ws, root, commit, done, resume, settled, moveBase, state },
+    record: () => new Scanner(store).record(root, 0, 1, "project"),
     ...{ save, writes, origin, pull: () => load(state).pr },
   };
 }
@@ -292,6 +323,117 @@ test.concurrent(
     await Promise.all([g.done(), g.done()]);
     expect(g.writes()).toEqual(["push", "create"]);
     expect(g.origin("branch", "--list", "molt/*")).toContain("molt/1-goal");
+  },
+  30000,
+);
+
+test.concurrent(
+  "a base that moves while CI runs stops before merging and can be re-verified",
+  async () => {
+    const g = await goal("release");
+    const unit = { name: "unit", bucket: "pass", state: "SUCCESS" };
+    g.save({ checks: [{ ...unit, bucket: "pending", state: "PENDING" }] });
+    g.commit("feature.txt");
+    await g.s.hook({ event: "Stop", last: "DONE: x" });
+    for (let i = 0; i < 1500 && g.m.publication?.step !== "ci"; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    expect(g.m.publication?.step).toBe("ci");
+    const base = g.moveBase();
+    g.save({ checks: [unit] });
+    await g.settled();
+    expect(g.writes()).toEqual(["push", "create"]);
+    expect(g.origin("rev-parse", "main")).toBe(base);
+    expect(g.s.reason).toContain("기준 브랜치 변경");
+    expect(g.m.publication?.step).toBe("ci");
+    expect(repairable(g.m.publication!)).toBe(true);
+    // Asking again without a new verification still does not merge.
+    await g.resume();
+    expect(g.writes()).toEqual(["push", "create"]);
+    // The repair: rebased onto the new base, verified and pushed again.
+    git(g.ws.path, "fetch", "-q", join(g.state, "origin"), "main");
+    git(g.ws.path, "rebase", "-q", "FETCH_HEAD");
+    await g.done();
+    expect(g.s.status).toMatch(/^완료 · 릴리즈/);
+    expect(g.writes()).toEqual([
+      "push",
+      "create",
+      "push",
+      "merge",
+      "release",
+      "delete",
+    ]);
+  },
+  30000,
+);
+
+test.concurrent(
+  "one verification row carries the evidence and no record shows raw JSON",
+  async () => {
+    const g = await goal("release");
+    const head = g.commit("feature.txt");
+    await g.done();
+    const merge = g.origin("rev-parse", "main");
+    const rows = g.m.timeline();
+    expect(
+      rows.filter((r) => r.kind === "verification").map((r) => r.text),
+    ).toContain(
+      `마무리 증거 · 검증 커밋 ${head} · a/b PR #7 → main · 필수 검사 unit · 병합 커밋 ${merge} · 릴리즈 v1.0.0`,
+    );
+    // Stored as before; only what a person reads is put into words.
+    const stored = rows.filter((r) => r.kind === "publication");
+    expect(JSON.parse(stored.at(-1)!.text)).toMatchObject({ version: 1 });
+    const shown = [
+      ...chapters(rows, true).flatMap((c) => c.items),
+      ...g.record().rows,
+    ].filter((r) => r.kind === "publication");
+    expect(shown).toHaveLength(stored.length * 2);
+    for (const { text } of shown) {
+      expect(text).toMatch(/^원격 마무리 · /);
+      expect(text).not.toMatch(/[{}"]/);
+    }
+  },
+  30000,
+);
+
+test.concurrent(
+  "an opened pull request leaves only the evidence that applies",
+  async () => {
+    const g = await goal("pr");
+    const head = g.commit("feature.txt");
+    await g.done();
+    expect(g.m.timeline().map((r) => r.text)).toContain(
+      `마무리 증거 · 검증 커밋 ${head} · a/b PR #7 → main`,
+    );
+  },
+  30000,
+);
+
+test.concurrent(
+  "a failed clean-up shows the finished merge and release apart from the reason",
+  async () => {
+    const g = await goal("release");
+    writeFileSync(join(g.state, "keep"), "");
+    g.commit("feature.txt");
+    await g.done();
+    expect(g.s.status).toBe(
+      "마무리 정리 실패 · PR #7 병합 완료 · 릴리즈 v1.0.0 게시 완료 · 사용자 확인 필요",
+    );
+    expect(g.s.reason).toBe("정리 실패: remote says no");
+    expect(g.m.finished).toBe("");
+    const texts = g.m.timeline().map((r) => r.text);
+    // What a command printed stays on screen and out of the record.
+    expect(texts.join("\n")).not.toContain("remote says no");
+    expect(texts.join("\n")).not.toContain("마무리 증거");
+    rmSync(join(g.state, "keep"));
+    await g.resume();
+    expect(g.s.status).toMatch(/^완료 · 릴리즈/);
+    expect(g.writes()).toEqual([
+      "push",
+      "create",
+      "merge",
+      "release",
+      "delete",
+    ]);
   },
   30000,
 );
