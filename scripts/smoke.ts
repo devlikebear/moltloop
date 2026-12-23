@@ -824,7 +824,7 @@ exec /bin/sh -c "$c"
     assert.equal(await policy.inputValue(), "off");
     // Policies that push or merge need explicit consent for that policy.
     await policy.selectOption("merge");
-    await p.getByText(/PR → 머지/).waitFor();
+    await p.getByText(/검증 → 푸시 → PR → 필수 CI 통과 → 머지/).waitFor();
     assert.ok(await start.isDisabled());
     const consent = p.getByLabel(/자동 실행 승인/);
     await consent.check();

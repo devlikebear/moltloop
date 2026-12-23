@@ -126,7 +126,7 @@ await open(async (p, app) => {
   await q.getByText(/즉시 전송/).click();
   await q
     .locator(".goalbar")
-    .getByText(/검증 결과 검토/)
+    .getByText(/완료 보고 · 미검증/)
     .waitFor();
   assert.equal(readFileSync(join(work, "pids"), "utf8"), pids);
 });

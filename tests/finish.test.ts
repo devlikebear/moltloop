@@ -305,6 +305,17 @@ test("DONE with a policy is finished only after the wrap-up", async () => {
   expect(log(s.memory)).toContain("마무리 확인 통과");
 });
 
+test("a local wrap-up without checks is marked unverified", async () => {
+  Session.closeDelay = 0;
+  const { s, ws, root } = await session();
+  commit(ws.path, "u.txt");
+  expect(await s.hook({ event: "Stop", last: "DONE: x" })).toEqual({});
+  await settled(s);
+  expect(s.status).toBe("완료 · 로컬 병합 · 미검증 · 정리 완료");
+  expect(s.memory.finished).toBe(s.status);
+  expect(existsSync(join(root, "u.txt"))).toBe(true);
+});
+
 test("a failed clean-up leaves the goal unfinished for the person", async () => {
   Session.closeDelay = 0;
   const { s, ws, root } = await session();

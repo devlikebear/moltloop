@@ -54,6 +54,11 @@ export function settings(command: string, allow: string[]) {
   );
   return allow.length ? { hooks, permissions: { allow } } : { hooks };
 }
+// The status once Claude's session is gone. A finished goal keeps how it ended,
+// so an unverified one does not turn into a plain completion. Not a method: the
+// terminal's owner may be a Session of an older version after a rollback.
+export const ended = (finished: string) =>
+  finished ? finished + " · 세션 종료" : "세션 종료 · 이어가기 가능";
 export class Session {
   // PTY and hook listeners survive a manager swap. Only the recipient changes.
   private channel: { owner: Session } = { owner: this };
@@ -458,7 +463,7 @@ export class Session {
       // only Claude's report backs it.
       review: this.memory.contract.checks.length
         ? "완료 · 검증 명령 통과"
-        : "완료 보고 · 검증 결과 검토",
+        : "완료 보고 · 미검증",
     }[action];
     this.status = settled;
     this.reason =
@@ -674,11 +679,16 @@ export class Session {
       this.status = "마무리 정리 중";
       this.refresh();
       const notes = await tidy(ws, finish, head);
-      if (!contract.checks.length) notes.push("검증 명령 없음");
       if (this.memory.publication?.number)
         notes.push("PR #" + this.memory.publication.number);
       if (contract.tag) notes.push(contract.tag);
-      this.status = ["완료", label(finish), "정리 완료", ...notes].join(" · ");
+      this.status = [
+        "완료",
+        label(finish),
+        ...(contract.checks.length ? [] : ["미검증"]),
+        "정리 완료",
+        ...notes,
+      ].join(" · ");
       this.reason = "";
       this.memory.record(
         "verification",
@@ -802,9 +812,7 @@ export class Session {
         owner.running = false;
         owner.waiting = false;
         owner.pty = undefined;
-        owner.status = owner.memory.finished
-          ? "완료 · 세션 종료"
-          : "세션 종료 · 이어가기 가능";
+        owner.status = ended(owner.memory.finished);
         owner.refresh();
       });
     } catch (err) {

@@ -58,9 +58,10 @@ export function ending(rows: Entry[]) {
   );
 }
 // Histories written before "finished" rows existed tell a completion only by
-// the text of their last state row. Kept so those goals still read as done.
+// the text of their last state row. Kept so those goals still read as done;
+// "검증 결과 …" is the start of a label used before "미검증".
 function legacyFinished(last?: Entry) {
-  if (last?.kind !== "state" || !/^(완료|검증 결과 검토)/.test(last.text))
+  if (last?.kind !== "state" || !/^(완료|검증 결과 )/.test(last.text))
     return "";
   return last.text.replace(/ · (추천|자동 진행 한도).*$/, "");
 }

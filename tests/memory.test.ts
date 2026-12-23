@@ -88,8 +88,8 @@ test("histories written before finished rows still read as finished", () => {
   const reopened = new Memory(dir, "repo");
   expect(reopened.finished).toBe("");
   // The old task finishes again under the new format.
-  reopened.finish("완료 보고 · 검증 결과 검토");
-  expect(new Memory(dir, "repo").finished).toBe("완료 보고 · 검증 결과 검토");
+  reopened.finish("완료 보고 · 미검증");
+  expect(new Memory(dir, "repo").finished).toBe("완료 보고 · 미검증");
 });
 
 test("a second lane in a folder keeps its own record", () => {

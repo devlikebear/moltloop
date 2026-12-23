@@ -192,13 +192,16 @@ try {
     'label = "사용 창 검증 대기"',
     'label = "사용 창 검증 대기 v2"',
   );
-  mutate("src/main/session.ts", "검증 결과 검토", "검증 결과 검토 v2");
+  mutate("src/main/session.ts", "완료 보고 · 미검증", "완료 보고 · 미검증 v2");
   // Unit tests pin this status, and the candidate must pass them: a change
   // like this one updates its tests too.
   for (const name of readdirSync(join(dir, "tests"))) {
     const path = join(dir, "tests", name);
     const text = readFileSync(path, "utf8");
-    writeFileSync(path, text.replaceAll("검증 결과 검토", "검증 결과 검토 v2"));
+    writeFileSync(
+      path,
+      text.replaceAll("완료 보고 · 미검증", "완료 보고 · 미검증 v2"),
+    );
   }
   mutate("src/renderer/components/Sidebar.tsx", "기억 보기", "기억 보기 v2");
   mutate(
@@ -212,7 +215,7 @@ try {
   await p.getByText(/즉시 전송/).click();
   await p
     .locator(".goalbar")
-    .getByText(/검증 결과 검토/)
+    .getByText(/완료 보고 · 미검증/)
     .waitFor();
   await box(p).fill("continue test");
   await btn(p, "파일 첨부").click();
@@ -233,7 +236,7 @@ try {
   await q.getByText(/즉시 전송/).click();
   await q
     .locator(".goalbar")
-    .getByText(/검증 결과 검토 v2/)
+    .getByText(/완료 보고 · 미검증 v2/)
     .waitFor();
   assert.equal(readFileSync(join(parallel, "pids"), "utf8"), secondPid);
   await select(q, "molt-version-");
@@ -245,7 +248,7 @@ try {
   await q.locator(".chips li").first().waitFor({ state: "detached" });
   await q
     .locator(".goalbar")
-    .getByText(/검증 결과 검토/)
+    .getByText(/완료 보고 · 미검증/)
     .waitFor();
   assert.equal(readFileSync(join(dir, "pids"), "utf8"), pid);
   assert.equal(
