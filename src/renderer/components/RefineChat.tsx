@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Form } from "../hooks/useForm";
 import type { Goal } from "../hooks/useGoal";
 import { enter } from "../ui";
+import { Markdown } from "./Markdown";
 // The goal refinement conversation with Claude.
 export function RefineChat({
   f,
@@ -30,7 +31,7 @@ export function RefineChat({
         {chat.map((t, i) => (
           <li key={i} data-role={t.role}>
             <small>{t.role === "user" ? "나" : "Claude"}</small>
-            {t.text}
+            {t.role === "ai" ? <Markdown text={t.text} /> : t.text}
             {t.ready && i === chat.length - 1 && (
               <em>
                 목표와 조건이 준비됐습니다 · 내용을 확인하고 목표를 시작하세요

@@ -5,19 +5,10 @@ import type { Goal } from "../hooks/useGoal";
 import { enter, type Act } from "../ui";
 import { Chips } from "./Chips";
 import { ContractFields } from "./ContractFields";
+import { GoalFlow, Pipeline } from "./GoalFlow";
 import { Icon } from "./Icon";
 import { ProjectPicker, type Finding } from "./ProjectPicker";
 import { RefineChat } from "./RefineChat";
-// What starting now will mean, once nothing is missing.
-function outcome(g: Goal) {
-  const checks = g.terms.checks.length;
-  return (
-    (checks
-      ? `검증 명령 ${checks}개를 통과하면 완료`
-      : "검증 명령 없음 · Claude의 보고로 완료") +
-    (g.terms.finish !== "off" ? " · git 마무리 포함" : "")
-  );
-}
 // Preparing a goal: its project, the goal itself, the agreed terms and the
 // refinement conversation. The action bar stays in view below them.
 export function Compose({
@@ -157,6 +148,7 @@ export function Compose({
                   <small>↵ 다음 단계 · ⇧↵ 줄바꿈</small>
                 </footer>
               </div>
+              <GoalFlow goal={f.goal} />
               <ContractFields f={f} locked={g.locked} />
             </>
           )}
@@ -177,7 +169,7 @@ export function Compose({
                 {g.missing}
               </button>
             ) : (
-              g.missing || outcome(g)
+              g.missing || <Pipeline g={g} />
             )}
           </p>
           {!talking && (
