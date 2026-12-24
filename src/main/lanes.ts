@@ -67,7 +67,7 @@ export class Lanes<T extends Base> {
     const found = this.list.find((l) => l.root === root && l.slot === slot);
     if (found) return (this.current = found);
     const lane = Object.assign(this.make(root, slot), { id: ++this.seq });
-    if (this.current.pty) this.list.push(lane);
+    if (this.current.pty || this.current.running) this.list.push(lane);
     else this.list[this.list.indexOf(this.current)] = lane;
     return (this.current = lane);
   }
@@ -80,7 +80,8 @@ export class Lanes<T extends Base> {
   close(id: number) {
     const lane = this.list.find((l) => l.id === id);
     if (!lane) throw Error("없는 작업 창입니다");
-    if (lane.pty) throw Error("실행 중인 작업은 먼저 종료하세요");
+    if (lane.pty || lane.running)
+      throw Error("실행 중인 작업은 먼저 종료하세요");
     if (this.list.length === 1)
       throw Error("마지막 작업 창은 닫을 수 없습니다");
     this.list = this.list.filter((l) => l !== lane);
@@ -88,7 +89,8 @@ export class Lanes<T extends Base> {
   }
   // Replace the selected idle lane with a lane for another folder.
   move(root: string) {
-    if (this.current.pty) throw Error("실행 중에는 폴더를 바꿀 수 없습니다");
+    if (this.current.pty || this.current.running)
+      throw Error("실행 중에는 폴더를 바꿀 수 없습니다");
     if (this.current.root === root) return this.current;
     const index = this.list.indexOf(this.current);
     const lane = Object.assign(this.make(root, this.free(root, this.current)), {
@@ -99,7 +101,7 @@ export class Lanes<T extends Base> {
     return lane;
   }
   busy() {
-    return this.list.filter((l) => l.pty);
+    return this.list.filter((l) => l.pty || l.running);
   }
   safe() {
     return this.list.every((l) => canSwitch(l));

@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { contract, type Contract, type HistoryEntry } from "../shared";
 import { parseJSONL } from "./fs";
 import { terms as wrapUp, type Workspace } from "./finish";
+import type { Publication } from "./publish";
 type Kind =
+  | "publication"
   | "goal"
   | "decision"
   | "progress"
@@ -56,7 +58,8 @@ export function ending(rows: Entry[]) {
   );
 }
 // Histories written before "finished" rows existed tell a completion only by
-// the text of their last state row. Kept so those goals still read as done.
+// the text of their last state row. Kept so those goals still read as done;
+// "검증 결과 검토" was the label before "미검증".
 function legacyFinished(last?: Entry) {
   if (last?.kind !== "state" || !/^(완료|검증 결과 검토)/.test(last.text))
     return "";
@@ -80,6 +83,10 @@ export class Memory {
   goal = "";
   // The current task's git worktree, when it was started with a finish policy.
   workspace?: Workspace;
+  publication?: Publication;
+  savePublication(state: Publication) {
+    this.record("publication", JSON.stringify({ version: 1, state }));
+  }
   // The completion and verification conditions agreed for the current task.
   contract = NO_TERMS;
   // The last rows that decide whether the current task is finished.
@@ -98,6 +105,14 @@ export class Memory {
     if (row.kind === "goal") this.goal = row.text;
     if (row.task !== this.task) return;
     switch (row.kind) {
+      case "publication": {
+        this.publication = parse(
+          row.text,
+          (v) => (v as { state: Publication }).state,
+          undefined,
+        );
+        break;
+      }
       case "contract":
         this.contract = parse(row.text, contract, NO_TERMS);
         break;
@@ -119,6 +134,7 @@ export class Memory {
   }
   start(goal: string, agreed?: Contract, workspace?: Workspace) {
     this.task++;
+    this.publication = undefined;
     this.contract = NO_TERMS;
     this.workspace = this.outcome = this.legacy = undefined;
     this.record("goal", goal);
@@ -196,6 +212,7 @@ export class Memory {
         r.kind !== "state" &&
         r.kind !== "finished" &&
         r.kind !== "contract" &&
+        r.kind !== "publication" &&
         r.kind !== "workspace",
     );
     return [

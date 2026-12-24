@@ -57,7 +57,7 @@ try {
   await first.getByText(/새 목표 시작/).click();
   await first
     .locator(".goalbar")
-    .getByText("검증 결과 검토", { exact: false })
+    .getByText("완료 보고 · 미검증", { exact: false })
     .waitFor({ timeout: 65000 });
   await first
     .getByPlaceholder(/추가 지시/)

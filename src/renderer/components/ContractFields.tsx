@@ -65,7 +65,11 @@ export function ContractFields({ f, locked }: { f: Form; locked: boolean }) {
       />
       <Field
         label="사전 허용 명령"
-        hint="권한을 묻지 않고 실행할 명령"
+        hint={
+          isRemoteFinish(finish)
+            ? "원격 작업에서는 비워 주세요"
+            : "권한을 묻지 않고 실행할 명령"
+        }
         placeholder="Bash(npm i -D electron-builder)"
         title="이 목표에 필요한 명령을 시작 전에 허용해 권한 확인이나 자동 모드 차단으로 멈추지 않게 합니다. Claude Code 권한 규칙 형식으로 한 줄에 하나씩 적습니다. Bash 전체를 여는 규칙은 쓸 수 없습니다"
         code
@@ -88,6 +92,18 @@ export function ContractFields({ f, locked }: { f: Form; locked: boolean }) {
             </option>
           ))}
         </select>
+        {finish === "release" && (
+          <label>
+            릴리즈 태그{" "}
+            <input
+              aria-label="릴리즈 태그"
+              placeholder="v1.2.3"
+              disabled={locked}
+              value={f.tag}
+              onChange={(e) => patch({ tag: e.target.value })}
+            />
+          </label>
+        )}
         {isRemoteFinish(finish) && (
           <label className="consent">
             <input

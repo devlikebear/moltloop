@@ -46,6 +46,14 @@ test("prompt carries the draft, attachments and conversation", () => {
     "Criteria:\n- edited condition\nChecks:\n- npm test\nPre-approved:\n- Bash(npm i -D x)",
   );
 });
+test("prompt tells Claude that Moltloop runs the remote steps", () => {
+  const text = prompt([{ role: "user", text: "x" }], "", []);
+  expect(text).toContain("Moltloop itself runs");
+  expect(text).toContain("at least one verification command");
+  expect(text).toContain("allow must be empty");
+  expect(text).toContain("required checks");
+  expect(text).toContain("only pr works");
+});
 test("parse reads structured output from the last result event", () => {
   const chunks = [
     line({ type: "system" }),

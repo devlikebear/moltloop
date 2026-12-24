@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { contract } from "../src/shared";
 import { Memory } from "../src/main/memory";
-import { Session, settings } from "../src/main/session";
+import { ended, Session, settings } from "../src/main/session";
 import { verify, feedback, summary } from "../src/main/verify";
 import { LIMIT } from "../src/main/goal";
 afterEach(() => vi.useRealTimers());
@@ -176,7 +176,10 @@ test("cancelling the Stop hook stops the running check", async () => {
 test("goals without checks keep the previous behaviour", () => {
   const s = session([]);
   expect(s.hook({ event: "Stop", last: "DONE: ok" })).toEqual({});
-  expect(s.status).toMatch(/^완료 보고 · 검증 결과 검토/);
+  expect(s.status).toMatch(/^완료 보고 · 미검증/);
+  expect(s.memory.finished).toBe("완료 보고 · 미검증");
+  // The label stays once the session is closed.
+  expect(ended(s.memory.finished)).toBe("완료 보고 · 미검증 · 세션 종료");
 });
 
 test("a goal whose last turn completed reads as finished", () => {
@@ -192,8 +195,16 @@ test("a goal whose last turn completed reads as finished", () => {
   expect(m.finished).toBe("");
   m.record("state", "검증 실패 · 사용자 확인 필요");
   expect(m.finished).toBe("");
-  m.record("state", "검증 결과 검토 · 명령 통과 · 추천 프롬프트 대기");
-  expect(m.finished).toBe("검증 결과 검토 · 명령 통과");
+  // The wording earlier versions stored, spelled in parts so that a search for
+  // leftovers of the retired label finds only real ones.
+  const old = ["검증 결과", "검토"].join(" ");
+  m.record("state", old + " · 명령 통과 · 추천 프롬프트 대기");
+  expect(m.finished).toBe(old + " · 명령 통과");
+  m.record("instruction", "again");
+  m.record("state", "완료 보고 · " + old + " · 추천 없음 · 입력 대기");
+  expect(m.finished).toBe("완료 보고 · " + old);
+  m.finish("완료 보고 · " + old);
+  expect(m.finished).toBe("완료 보고 · " + old);
   // A new goal starts unfinished.
   m.start("next");
   expect(m.finished).toBe("");

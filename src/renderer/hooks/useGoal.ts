@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { isRemoteFinish, type AppState, type Turn } from "../../shared";
+import {
+  validTag,
+  isRemoteFinish,
+  type AppState,
+  type Turn,
+} from "../../shared";
 import { lines, reason } from "../ui";
 import type { Form } from "./useForm";
 // The goal being prepared: what is still missing before it can start, one
@@ -24,6 +29,7 @@ export function useGoal({
     checks: lines(f.checks),
     allow: lines(f.allow),
     finish: f.finish,
+    tag: f.tag,
   };
   const agreed = terms.criteria.length > 0;
   // Consent covers exactly the policy that was ticked.
@@ -39,9 +45,21 @@ export function useGoal({
         ? ["목표를 적어 주세요", ".composer textarea"]
         : !agreed
           ? ["완료 조건을 정해야 시작합니다", ".contract textarea"]
-          : !consented
-            ? ["마무리 정책 자동 실행을 승인해야 시작합니다", ".consent input"]
-            : [""];
+          : isRemoteFinish(f.finish) && !terms.checks.length
+            ? [
+                "원격 작업에는 검증 명령이 필요합니다",
+                ".contract textarea:nth-of-type(1)",
+              ]
+            : isRemoteFinish(f.finish) && terms.allow.length
+              ? ["사전 허용 명령을 비워 주세요", ".contract textarea"]
+              : f.finish === "release" && !validTag(f.tag.trim())
+                ? ["릴리즈 태그를 확인하세요", ".contract input"]
+                : !consented
+                  ? [
+                      "마무리 정책 자동 실행을 승인해야 시작합니다",
+                      ".consent input",
+                    ]
+                  : [""];
   const refinable = enabled && typeof window.loop.refine === "function";
   const canStart = idle && !missing;
   const canRefine =

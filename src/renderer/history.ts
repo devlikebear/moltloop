@@ -1,4 +1,9 @@
-import { finishPolicy, stripAttached, type HistoryEntry } from "../shared";
+import {
+  finishPolicy,
+  publicationText,
+  stripAttached,
+  type HistoryEntry,
+} from "../shared";
 import { name } from "./ui";
 // The project's recorded events, arranged for reading: newest goal first and
 // newest event first, with stored formats put into words.
@@ -8,6 +13,7 @@ const LABELS: Record<string, string> = {
   progress: "진행",
   instruction: "지시",
   verification: "검증",
+  publication: "원격",
   finished: "완료",
   contract: "조건",
   workspace: "작업 폴더",
@@ -26,6 +32,7 @@ export type Item = {
 export type Chapter = { task: number; goal: string; items: Item[] };
 function words({ kind, text }: HistoryEntry) {
   if (kind === "goal" || kind === "instruction") return stripAttached(text);
+  if (kind === "publication") return publicationText(text);
   if (kind !== "contract" && kind !== "workspace") return text;
   try {
     const value = JSON.parse(text);

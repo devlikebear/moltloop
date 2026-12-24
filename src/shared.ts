@@ -41,6 +41,7 @@ export type Contract = {
   criteria: string[];
   checks: string[];
   allow: string[];
+  tag?: string;
   finish?: Exclude<Finish, "off">;
 };
 export const finishOf = (raw: unknown): Finish =>
@@ -71,6 +72,7 @@ export function contract(raw: unknown): Contract {
     criteria?: unknown;
     checks?: unknown;
     allow?: unknown;
+    tag?: unknown;
     finish?: unknown;
   };
   const finish = finishOf(value.finish);
@@ -88,11 +90,28 @@ export function contract(raw: unknown): Contract {
     const why = refuse(rule);
     if (why) throw Error(why);
   }
+  if (finish === "release" && typeof value.tag === "string")
+    return { criteria, checks, allow, finish, tag: value.tag.trim() };
   return finish === "off"
     ? { criteria, checks, allow }
     : { criteria, checks, allow, finish };
 }
+export function validateRemote(c: Contract) {
+  if (!isRemoteFinish(c.finish)) return;
+  if (!c.checks.length) throw Error("원격 작업에는 검증 명령이 필요합니다");
+  if (c.allow.length)
+    throw Error("원격 작업에서는 추가 사전 허용 명령을 비워 주세요");
+  if (c.finish === "release" && !validTag(c.tag))
+    throw Error("릴리즈 태그를 확인하세요");
+}
+export const validTag = (tag?: string) =>
+  !!tag &&
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(tag) &&
+  !tag.includes("..") &&
+  !tag.endsWith(".") &&
+  !tag.endsWith(".lock");
 export type Draft = {
+  tag?: string;
   goal: string;
   message: string;
   note: string;
@@ -140,16 +159,17 @@ export const FINISH_POLICIES: Record<Finish, FinishPolicy> = {
   pr: {
     label: "PR 열기",
     description:
-      "전용 브랜치·워크트리에서 작업 → 커밋 → 푸시 → PR 생성 → 워크트리 삭제",
+      "전용 브랜치·워크트리에서 작업 → 커밋 → 검증 → 푸시 → PR 생성 → 워크트리 삭제",
   },
   merge: {
     label: "PR 병합",
     description:
-      "전용 브랜치·워크트리에서 작업 → 커밋 → 푸시 → PR → 머지 → 워크트리와 로컬·원격 브랜치 삭제",
+      "전용 브랜치·워크트리에서 작업 → 검증 → 푸시 → PR → 필수 CI 통과 → 머지 → 워크트리와 로컬·원격 브랜치 삭제",
   },
   release: {
     label: "PR 병합 + 릴리즈",
-    description: "PR 병합까지 마친 뒤 GitHub 릴리즈를 만듭니다",
+    description:
+      "필수 CI 통과 후 병합 커밋에 지정한 태그로 GitHub 릴리즈를 만듭니다",
   },
 };
 // The display entry of a policy value, or undefined for an unknown value.
@@ -171,13 +191,7 @@ export const stripAttached = (goal: string) => goal.split(ATTACH_MARKER)[0];
 // unblock it. input: idle in an open session. done: the goal finished.
 // paused: the session closed before the goal finished.
 export type Mood =
-  | "ready"
-  | "starting"
-  | "working"
-  | "attention"
-  | "input"
-  | "done"
-  | "paused";
+  "ready" | "starting" | "working" | "attention" | "input" | "done" | "paused";
 // Data exchanged between main, preload and renderer.
 export type LaneSummary = {
   id: number;
@@ -190,6 +204,37 @@ export type LaneSummary = {
   active: boolean;
   current: boolean;
 };
+// The steps of a remote wrap-up, as shown to the person.
+export const PUBLICATION_STEPS = {
+  verified: "검증 완료",
+  push: "푸시 확인",
+  create: "PR 생성 확인",
+  ci: "CI 및 리뷰 확인",
+  merge: "병합 확인",
+  release: "릴리즈 확인",
+  done: "원격 확인 완료",
+};
+export type PublicationStep = keyof typeof PUBLICATION_STEPS;
+// A stored remote wrap-up state in words. The stored JSON never reaches the
+// screen, even when it was cut short or cannot be read.
+export function publicationText(stored: string) {
+  try {
+    const { state } = JSON.parse(stored);
+    const step = PUBLICATION_STEPS[state.step as PublicationStep];
+    if (step)
+      return [
+        "원격 마무리",
+        step,
+        state.head && "검증 커밋 " + state.head,
+        state.number && "PR #" + state.number,
+        state.checks?.length && "필수 검사 " + state.checks.join(", "),
+        state.merge && "병합 커밋 " + state.merge,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+  } catch {}
+  return "원격 마무리 · 기록을 읽을 수 없음";
+}
 // One recorded event of a project's memory.
 export type HistoryEntry = {
   time: string;

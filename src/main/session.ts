@@ -17,7 +17,14 @@ import {
   type Report,
   type Workspace,
 } from "./finish";
-import type { Finish, Mood } from "../shared";
+import { approval, external } from "./finish";
+import { evidence, landed, publish, remoteBase, reverified } from "./publish";
+import {
+  PUBLICATION_STEPS,
+  validateRemote,
+  type Finish,
+  type Mood,
+} from "../shared";
 // Status suffix while Claude Code's suggested next prompt is being offered.
 const AWAITING = " · 추천 프롬프트 대기";
 const STARTING = "시작 중 · 터미널 확인";
@@ -52,6 +59,11 @@ export function settings(command: string, allow: string[]) {
   );
   return allow.length ? { hooks, permissions: { allow } } : { hooks };
 }
+// The status once Claude's session is gone. A finished goal keeps how it ended,
+// so an unverified one does not turn into a plain completion. Not a method: the
+// terminal's owner may be a Session of an older version after a rollback.
+export const ended = (finished: string) =>
+  finished ? finished + " · 세션 종료" : "세션 종료 · 이어가기 가능";
 export class Session {
   // PTY and hook listeners survive a manager swap. Only the recipient changes.
   private channel: { owner: Session } = { owner: this };
@@ -90,9 +102,40 @@ export class Session {
   root = "";
   // Running the agreed verification commands after a DONE.
   private checking?: AbortController;
+  private closing?: AbortController;
+  get finishing() {
+    return !!this.closing;
+  }
+  get locked() {
+    return !!this.checking || this.finishing;
+  }
+  requireApproval() {
+    const { contract, workspace } = this.memory;
+    validateRemote(contract);
+    if (
+      !workspace?.repo ||
+      workspace.approval !== approval(workspace, contract)
+    )
+      throw Error("현재 검증 정책으로 새 목표를 승인하세요");
+  }
+  resumePublication() {
+    const policy = this.policy();
+    if (
+      !policy ||
+      !this.memory.publication ||
+      this.pty ||
+      this.running ||
+      this.locked
+    )
+      throw Error("재개할 마무리 작업이 없습니다");
+    this.requireApproval();
+    void this.close(policy, this.memory.publication.head);
+  }
+
   // Stop the session's own work: pending input and running verification.
   halt() {
     this.cancel();
+    this.closing?.abort();
     this.checking?.abort();
     this.checking = undefined;
   }
@@ -252,7 +295,7 @@ export class Session {
     this.auto = false;
     this.reason = "";
     this.halt();
-    this.pty?.kill();
+    if (!this.finishing) this.pty?.kill();
   }
   async toggleAuto() {
     if (this.auto) this.cancel();
@@ -297,6 +340,7 @@ export class Session {
     },
     signal?: AbortSignal,
   ): object | Promise<object> {
+    if (this.finishing || this.checking) return {};
     let response = {};
     switch (e.event) {
       case "SessionStart":
@@ -424,7 +468,7 @@ export class Session {
       // only Claude's report backs it.
       review: this.memory.contract.checks.length
         ? "완료 · 검증 명령 통과"
-        : "완료 보고 · 검증 결과 검토",
+        : "완료 보고 · 미검증",
     }[action];
     this.status = settled;
     this.reason =
@@ -463,12 +507,35 @@ export class Session {
       return {};
     };
     try {
+      let head: string | undefined,
+        base = "";
+      const guard = async () => {
+        if (!policy) return;
+        if (this.root !== policy.ws.path) throw Error("검증 경로 불일치");
+        const report = await inspect(policy.ws, policy.finish);
+        if (!report.ok || !report.head) throw Error(report.problems.join("\n"));
+        if (head && head !== report.head) throw Error("검증 중 HEAD 변경");
+        head = report.head;
+      };
+      if (policy) {
+        if (external(policy.finish)) this.requireApproval();
+        await guard();
+        if (external(policy.finish)) base = await remoteBase(policy.ws, head!);
+      }
       if (checks.length) {
-        const results = await verify(this.root, checks, job.signal, (c, i) => {
-          this.status =
-            "검증 중 · " + c + " (" + (i + 1) + "/" + checks.length + ")";
-          this.refresh();
-        });
+        const results = await verify(
+          this.root,
+          checks,
+          job.signal,
+          (c, i) => {
+            this.status =
+              "검증 중 · " + c + " (" + (i + 1) + "/" + checks.length + ")";
+            this.refresh();
+          },
+          undefined,
+          undefined,
+          policy ? guard : undefined,
+        );
         if (job.signal.aborted) return interrupted();
         const passed =
           results.length === checks.length && results.every((r) => r.ok);
@@ -512,8 +579,26 @@ export class Session {
           "마무리 미완료: " + report.problems[0].split("\n")[0].slice(0, 200),
           unfinished(report, policy.finish),
         );
-      void this.close(policy);
+      if (!head || head !== report.head) throw Error("검증 중 HEAD 변경");
+      this.memory.record("verification", "HEAD " + head);
+      if (external(policy.finish)) {
+        this.memory.savePublication(
+          reverified(this.memory.publication, head, base),
+        );
+      }
+      void this.close(policy, head);
       return {};
+    } catch (e) {
+      if (job.signal.aborted) return interrupted();
+      const why = (e as Error).message;
+      return this.reject(
+        "마무리 미완료",
+        why,
+        unfinished(
+          { ok: false, problems: [why], facts: [] },
+          policy?.finish ?? "off",
+        ),
+      );
     } finally {
       signal?.removeEventListener("abort", stop);
       if (this.checking === job) this.checking = undefined;
@@ -537,7 +622,12 @@ export class Session {
   }
   // The wrap-up inspection passed: end Claude's session, then integrate and
   // remove the goal's worktree and branches. Only then is the goal finished.
-  private async close({ finish, ws }: { finish: Finish; ws: Workspace }) {
+  private async close(
+    { finish, ws }: { finish: Finish; ws: Workspace },
+    head: string,
+  ) {
+    const job = new AbortController();
+    this.closing = job;
     this.cancel();
     this.running = true;
     this.status = "마무리 정리 중";
@@ -545,24 +635,65 @@ export class Session {
     this.refresh();
     await new Promise((resolve) => setTimeout(resolve, Session.closeDelay));
     const term = this.pty;
-    if (term)
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 5000);
-        term.onExit(() => {
-          clearTimeout(timer);
-          resolve();
-        });
-        term.kill();
-      });
-    if (this.pty === term) this.pty = undefined;
-    this.waiting = false;
+    let cleaning = false;
     try {
-      const notes = await tidy(ws, finish);
-      this.status = ["완료", label(finish), "정리 완료", ...notes].join(" · ");
+      if (term)
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(
+            () => reject(Error("세션 종료 확인 필요")),
+            5000,
+          );
+          term.onExit(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+          term.kill();
+        });
+      if (this.pty === term) this.pty = undefined;
+      this.waiting = false;
+      job.signal.throwIfAborted();
+      const { publication, contract } = this.memory;
+      if (external(finish)) {
+        this.requireApproval();
+        if (!publication) throw Error("검증 기록 없음");
+        if (publication.step !== "done") {
+          await publish(
+            ws,
+            finish,
+            contract.tag,
+            publication,
+            (state) => {
+              this.memory.savePublication(state);
+              this.status = PUBLICATION_STEPS[state.step];
+              this.refresh();
+            },
+            job.signal,
+          );
+        }
+      }
+      job.signal.throwIfAborted();
+      cleaning = true;
+      this.status = "마무리 정리 중";
+      this.refresh();
+      const notes = await tidy(ws, finish, head);
+      if (this.memory.publication?.number)
+        notes.push("PR #" + this.memory.publication.number);
+      if (contract.tag) notes.push(contract.tag);
+      this.status = [
+        "완료",
+        label(finish),
+        ...(contract.checks.length ? [] : ["미검증"]),
+        "정리 완료",
+        ...notes,
+      ].join(" · ");
       this.reason = "";
       this.memory.record(
         "verification",
         "마무리 정리 · 워크트리와 브랜치 " + ws.branch + " 삭제",
+      );
+      this.memory.record(
+        "verification",
+        evidence(ws, head, this.memory.publication, contract.tag),
       );
       this.memory.finish(this.status);
       this.memory.record("state", this.status);
@@ -570,10 +701,22 @@ export class Session {
       this.onBoundary?.(true);
     } catch (e) {
       const why = (e as Error).message.split("\n")[0].slice(0, 200);
-      this.status = "마무리 정리 실패 · 사용자 확인 필요";
-      this.reason = "정리 실패: " + why;
-      this.memory.record("state", this.status + " · " + why);
+      this.status = [
+        cleaning ? "마무리 정리 실패" : "마무리 중단",
+        ...landed(this.memory.publication, this.memory.contract.tag),
+        "사용자 확인 필요",
+      ].join(" · ");
+      this.reason = (cleaning ? "정리 실패: " : "") + why;
+      // What a command printed is shown, not recorded. A SyntaxError quotes
+      // the output it could not read.
+      const printed =
+        e instanceof SyntaxError || (e as { printed?: boolean }).printed;
+      this.memory.record(
+        "state",
+        this.status + " · " + (printed ? "명령 실패" : why),
+      );
     } finally {
+      this.closing = undefined;
       this.running = false;
       this.refresh();
     }
@@ -583,7 +726,7 @@ export class Session {
     const policy = this.policy();
     return [
       ...new Set([
-        ...this.memory.contract.allow,
+        ...(external(policy?.finish) ? [] : this.memory.contract.allow),
         ...(policy ? rules(policy.ws, policy.finish) : []),
       ]),
     ];
@@ -671,13 +814,15 @@ export class Session {
         cleanup();
         const owner = channel.owner;
         if (owner.pty !== term) return;
+        if (owner.finishing) {
+          owner.pty = undefined;
+          return;
+        }
         owner.halt();
         owner.running = false;
         owner.waiting = false;
         owner.pty = undefined;
-        owner.status = owner.memory.finished
-          ? "완료 · 세션 종료"
-          : "세션 종료 · 이어가기 가능";
+        owner.status = ended(owner.memory.finished);
         owner.refresh();
       });
     } catch (err) {
@@ -687,6 +832,7 @@ export class Session {
   }
   async send(text: string, now: boolean) {
     const term = this.pty;
+    if (this.locked) throw Error("검증·마무리 중입니다");
     if (!term || this.waiting)
       throw Error("터미널에서 먼저 권한 요청을 확인하세요");
     const [value, submit] = keys(text, now);

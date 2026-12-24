@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { Contract } from "../shared";
 import { execFile } from "node:child_process";
 import {
   appendFileSync,
@@ -21,8 +23,10 @@ export type Workspace = {
   branch: string;
   // The project's branch when the goal started: PR target and merge base.
   base: string;
-  // The latest GitHub release tag when the goal started, for "release".
-  release: string;
+  // Older workspaces stored the previous latest release here.
+  release?: string;
+  repo?: string;
+  approval?: string;
 };
 export const DIR = ".moltloop/worktrees";
 const LABEL: Record<Finish, string> = {
@@ -68,10 +72,22 @@ export function exec(
               code: "ENOENT",
             }),
           );
-        reject(Error((stderr || stdout || String(err)).trim().slice(-800)));
+        // printed: the message is the command's output, not Moltloop's words.
+        reject(
+          Object.assign(
+            Error((stderr || stdout || String(err)).trim().slice(-800)),
+            { printed: true },
+          ),
+        );
       },
     ),
   );
+}
+export function approval(ws: Workspace, agreed: Contract) {
+  const { root, path, repo, branch, base } = ws;
+  return createHash("sha256")
+    .update(JSON.stringify({ root, path, repo, branch, base, agreed }))
+    .digest("hex");
 }
 const git = (cwd: string, ...args: string[]) => exec("git", args, cwd);
 const gh = (cwd: string, ...args: string[]) => exec("gh", args, cwd);
@@ -86,12 +102,20 @@ const holds = (p: Promise<unknown>) =>
     () => true,
     () => false,
   );
-async function latestRelease(cwd: string) {
-  return (
-    (await attempt(
-      gh(cwd, "release", "view", "--json", "tagName", "-q", ".tagName"),
-    )) ?? ""
+export async function repository(root: string) {
+  const urls = await Promise.all([
+    git(root, "remote", "get-url", "--all", "origin"),
+    git(root, "remote", "get-url", "--push", "--all", "origin"),
+  ]);
+  const names = urls.map(
+    (url) =>
+      url.match(
+        /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/,
+      )?.[1],
   );
+  if (!names[0] || names[0] !== names[1])
+    throw Error("GitHub origin의 가져오기·푸시 대상을 확인하세요");
+  return names[0];
 }
 function slug(goal: string) {
   return goal
@@ -111,6 +135,7 @@ export async function prepare(
   task: number,
   goal: string,
   finish: Finish,
+  confirm?: (ws: Workspace) => Promise<void>,
 ): Promise<Workspace> {
   const top = await attempt(git(root, "rev-parse", "--show-toplevel"));
   if (!top) throw Error("마무리 정책은 git 저장소에서만 쓸 수 있습니다");
@@ -125,7 +150,7 @@ export async function prepare(
     throw Error(
       "프로젝트 폴더가 브랜치가 아닌 커밋에 있습니다. 브랜치로 전환하세요",
     );
-  let release = "";
+  let repo: string | undefined;
   if (external(finish)) {
     if (!(await attempt(git(root, "remote", "get-url", "origin"))))
       throw Error("origin 원격 저장소가 없습니다");
@@ -145,7 +170,7 @@ export async function prepare(
         .slice(0, 200);
       throw Error("GitHub CLI(gh) 로그인을 확인하세요 · " + why);
     }
-    if (finish === "release") release = await latestRelease(root);
+    repo = await repository(root);
   }
   const name = slug(goal);
   let branch = "molt/" + task + (name ? "-" + name : "");
@@ -160,6 +185,7 @@ export async function prepare(
     branch = "molt/" + task + (name ? "-" + name : "") + "-" + n;
     path = join(root, DIR, task + "-" + n);
   }
+  if (repo) await confirm?.({ root, path, branch, base, repo });
   // Keep the worktrees out of the project's own status without touching
   // its tracked .gitignore.
   const common = await git(root, "rev-parse", "--git-common-dir");
@@ -178,10 +204,12 @@ export async function prepare(
   }
   mkdirSync(dirname(path), { recursive: true });
   await git(root, "worktree", "add", "-b", branch, path, base);
-  return { root, path: realpathSync(path), branch, base, release };
+  return { root, path: realpathSync(path), branch, base, repo };
 }
-// Permission rules the approved policy implies, so the wrap-up steps are not
-// stopped by a permission prompt. Each names the goal's own branch where it can.
+// Permission rules the approved policy implies, so the local wrap-up steps are
+// not stopped by a permission prompt. Remote writes (git push, gh pr create,
+// gh pr merge, gh release create) are never pre-approved: the policy's consent
+// does not stand in for a verified result, so only read-only remote checks are.
 export function rules(ws: Workspace, finish: Finish) {
   if (finish === "off") return [];
   const list = [
@@ -189,18 +217,6 @@ export function rules(ws: Workspace, finish: Finish) {
     "Bash(git commit:*)",
     "Bash(git rebase " + ws.base + ")",
   ];
-  if (external(finish))
-    list.push(
-      "Bash(git push -u origin " + ws.branch + ")",
-      "Bash(git push origin " + ws.branch + ")",
-      "Bash(git push --force-with-lease origin " + ws.branch + ")",
-      "Bash(gh pr create:*)",
-      "Bash(gh pr view:*)",
-      "Bash(gh pr checks:*)",
-    );
-  if (merged(finish)) list.push("Bash(gh pr merge:*)");
-  if (finish === "release")
-    list.push("Bash(gh release create:*)", "Bash(gh release view:*)");
   return list;
 }
 // What Claude is told about the policy, with the goal's branch names.
@@ -223,21 +239,7 @@ export function terms(ws: Workspace, finish: Finish) {
     );
   if (external(finish))
     steps.push(
-      "Push the branch (git push -u origin " +
-        ws.branch +
-        ") and open a pull request into " +
-        ws.base +
-        " with gh pr create --base " +
-        ws.base +
-        ", with a title and a description of what changed and why.",
-    );
-  if (merged(finish))
-    steps.push(
-      "When the pull request's checks pass, merge it (gh pr merge --squash, or the repository's usual method). Do not pass --delete-branch.",
-    );
-  if (finish === "release")
-    steps.push(
-      "After the merge, publish a new GitHub release with gh release create (next version tag, notes on the changes).",
+      "Do not push, create or merge pull requests, publish releases or change remotes. Moltloop handles remote actions after verification. Only commit locally.",
     );
   return (
     "Wrap-up policy approved by the person: " +
@@ -253,18 +255,38 @@ export function terms(ws: Workspace, finish: Finish) {
     "\nAfter DONE, Moltloop checks this in the repository and accepts DONE only when it holds. Moltloop then removes the worktree and the branches itself; do not remove them."
   );
 }
-export type Report = { ok: boolean; problems: string[]; facts: string[] };
+export type Report = {
+  head?: string;
+  ok: boolean;
+  problems: string[];
+  facts: string[];
+};
 // The repository state the policy requires, checked after DONE.
 export async function inspect(ws: Workspace, finish: Finish): Promise<Report> {
   const problems: string[] = [];
   const facts: string[] = [];
   const cwd = ws.path;
-  if (!existsSync(cwd))
+  if (!existsSync(cwd) || realpathSync(cwd) !== cwd)
     return {
       ok: false,
       problems: ["The worktree " + cwd + " is missing."],
       facts,
     };
+  if (
+    realpathSync(await git(cwd, "rev-parse", "--show-toplevel")) !== cwd ||
+    realpathSync(
+      await git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+    ) !==
+      realpathSync(
+        await git(
+          ws.root,
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-common-dir",
+        ),
+      )
+  )
+    throw Error("작업 저장소 불일치");
   const branch = await attempt(git(cwd, "symbolic-ref", "--short", "HEAD"));
   if (branch !== ws.branch)
     problems.push(
@@ -302,85 +324,11 @@ export async function inspect(ws: Workspace, finish: Finish): Promise<Report> {
           ws.base +
           ") so it can be fast-forwarded.",
       );
-    return { ok: !problems.length, problems, facts };
-  }
-  // Nothing to publish: the goal needed no change to the code.
-  if (!ahead) {
-    facts.push("변경 없음");
-    return { ok: true, problems, facts };
-  }
-  const pr = await attempt(
-    gh(
-      cwd,
-      "pr",
-      "view",
-      ws.branch,
-      "--json",
-      "state,url,headRefOid,baseRefName",
-    ),
-  );
-  let state = "";
-  if (!pr) {
-    const remote = await attempt(
-      git(cwd, "ls-remote", "--heads", "origin", ws.branch),
-    );
+  } else if (!ahead)
     problems.push(
-      remote?.split(/\s/)[0] === head
-        ? "No pull request exists for " +
-            ws.branch +
-            ". Open one with gh pr create --base " +
-            ws.base +
-            "."
-        : "Push " +
-            ws.branch +
-            " (git push -u origin " +
-            ws.branch +
-            ") and open a pull request into " +
-            ws.base +
-            ".",
+      "No changes to publish. Report BLOCKED for user confirmation.",
     );
-  } else {
-    const info = JSON.parse(pr) as {
-      state: string;
-      url: string;
-      headRefOid: string;
-    };
-    state = info.state;
-    facts.push(info.url + " " + state);
-    if (state === "CLOSED")
-      problems.push(
-        "The pull request " +
-          info.url +
-          " was closed without merging. Reopen it or open a new one.",
-      );
-    else if (info.headRefOid !== head)
-      problems.push(
-        "The pull request does not have your latest commit " +
-          head.slice(0, 7) +
-          ". Push " +
-          ws.branch +
-          ".",
-      );
-    else if (merged(finish) && state !== "MERGED")
-      problems.push(
-        "The pull request " +
-          info.url +
-          " is " +
-          state +
-          ", not merged. Wait for its checks (gh pr checks --watch), fix failures, then merge it with gh pr merge.",
-      );
-  }
-  if (!problems.length && finish === "release") {
-    const tag = await latestRelease(cwd);
-    if (!tag || tag === ws.release)
-      problems.push(
-        "No new GitHub release since the goal started" +
-          (ws.release ? " (latest is still " + ws.release + ")" : "") +
-          ". Publish one with gh release create.",
-      );
-    else facts.push("릴리즈 " + tag);
-  }
-  return { ok: !problems.length, problems, facts };
+  return { ok: !problems.length, problems, facts, head };
 }
 // Sent back to Claude through the Stop hook when the wrap-up is incomplete.
 export function feedback(report: Report, finish: Finish) {
@@ -395,29 +343,53 @@ export function feedback(report: Report, finish: Finish) {
 // After a passed inspection, with Claude's session ended: integrate and remove
 // the goal's worktree and branches. Returns notes about best-effort steps.
 // Throws when something the policy requires could not be cleaned up.
-export async function tidy(ws: Workspace, finish: Finish): Promise<string[]> {
+export async function tidy(
+  ws: Workspace,
+  finish: Finish,
+  verified?: string,
+): Promise<string[]> {
   const notes: string[] = [];
   const root = ws.root;
   const local = !!(await attempt(
     git(root, "rev-parse", "--verify", "refs/heads/" + ws.branch),
   ));
   const current = await attempt(git(root, "symbolic-ref", "--short", "HEAD"));
+  const head = local
+    ? await git(root, "rev-parse", "refs/heads/" + ws.branch)
+    : verified;
+  if (!head || (verified && head !== verified))
+    throw Error("검증한 커밋과 브랜치가 다릅니다");
+  if (
+    existsSync(ws.path) &&
+    (realpathSync(ws.path) !== ws.path ||
+      (await git(ws.path, "symbolic-ref", "--short", "HEAD")) !== ws.branch ||
+      (await git(ws.path, "status", "--porcelain")))
+  )
+    throw Error("작업 폴더가 변경되었습니다");
   if (finish === "local" && local) {
     // The work lives only on this branch: bring it into the base first.
-    if (current === ws.base) await git(root, "merge", "--ff-only", ws.branch);
-    else await git(root, "fetch", ".", ws.branch + ":" + ws.base);
+    if (current === ws.base) await git(root, "merge", "--ff-only", head);
+    else await git(root, "fetch", ".", head + ":" + ws.base);
   }
   if (merged(finish)) {
-    const remote = await attempt(
-      git(root, "ls-remote", "--exit-code", "--heads", "origin", ws.branch),
-    );
-    if (remote) await git(root, "push", "origin", "--delete", ws.branch);
+    if ((await repository(root)) !== ws.repo) throw Error("원격 저장소 변경");
+    const ref = "refs/heads/" + ws.branch;
+    const remote = await git(root, "ls-remote", "--heads", "origin", ref);
+    if (remote)
+      await git(
+        root,
+        "push",
+        "--force-with-lease=" + ref + ":" + head,
+        "origin",
+        ":" + ref,
+      );
   }
   if (existsSync(ws.path)) await git(root, "worktree", "remove", ws.path);
-  await git(root, "worktree", "prune");
+
   // pr keeps the branch on the remote for its pull request; the local copy
   // is pushed, so it can go too.
-  if (local) await git(root, "branch", "-D", ws.branch);
+  if (local)
+    await git(root, "update-ref", "-d", "refs/heads/" + ws.branch, head);
   if (external(finish)) {
     // Best effort: bring the project's checkout up to date with the remote.
     const step =

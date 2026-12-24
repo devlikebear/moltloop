@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { ending, historyFile, parseHistory, type Entry } from "./memory";
 import {
+  publicationText,
   stripAttached,
   written,
   type Board,
@@ -272,7 +273,11 @@ export class Scanner {
       project,
       rows: own
         .filter((r) => r.kind !== "tool" && r.kind !== "workspace")
-        .map(({ time, kind, text }) => ({ time, kind, text })),
+        .map(({ time, kind, text }) => ({
+          time,
+          kind,
+          text: kind === "publication" ? publicationText(text) : text,
+        })),
     } satisfies BoardRecord;
   }
 }

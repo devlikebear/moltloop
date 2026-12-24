@@ -98,7 +98,7 @@ export function Compose({
                     <Icon name="check" /> {s.finished}
                   </em>
                 ) : (
-                  <em>멈춘 목표</em>
+                  <em>{["멈춘 목표", s.reason].filter(Boolean).join(" · ")}</em>
                 )}
                 <p>{stripAttached(s.goal)}</p>
               </div>

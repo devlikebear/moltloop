@@ -83,7 +83,7 @@ test("earlier finished tasks in a folder stay completed; replaced unfinished one
   m.start("abandoned");
   m.record("progress", "never done");
   m.start("third");
-  m.finish("완료 보고 · 검증 결과 검토");
+  m.finish("완료 보고 · 미검증");
   m.start("current");
   const board = build(dir, [a]);
   expect(goals(board, "done").sort()).toEqual(["first", "third"]);

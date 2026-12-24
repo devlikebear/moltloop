@@ -1,9 +1,10 @@
 import { clipboard, dialog, type BrowserWindow } from "electron";
 import { existsSync, realpathSync } from "node:fs";
 import { binary, MISSING } from "./claude";
-import { external, prepare } from "./finish";
+import { repairable, unusedTag } from "./publish";
+import { approval, external, prepare } from "./finish";
 import type { Host } from "./index";
-import { contract, type ActName } from "../shared";
+import { validateRemote, contract, type ActName } from "../shared";
 // What the person asked for. raw: the text as typed; text: with its attached
 // files; extra: the agreed terms of a new goal.
 export type Request = { raw: string; text: string; extra?: unknown };
@@ -114,13 +115,13 @@ export function actions(tools: Tools): Partial<Record<ActName, Handler>> {
 // Claude starts runs first, so a failed start keeps the previous goal and the
 // composer; it never ends without a session or a reason on screen.
 async function run(
-  { host, remember, busy, starting }: Tools,
+  { host, win, remember, busy, starting }: Tools,
   { raw, text, extra }: Request,
   resume: boolean,
 ) {
   const { session, root } = host;
   const { memory } = session;
-  if (session.pty || busy()) throw Error("실행 중입니다");
+  if (session.pty || session.running || busy()) throw Error("실행 중입니다");
   if (!host.chosen()) throw Error("프로젝트 폴더를 먼저 선택하세요");
   starting(true);
   try {
@@ -142,11 +143,58 @@ async function run(
     if (goal) {
       // A goal with a wrap-up policy gets its own branch and worktree; the
       // project's checkout is left alone.
+      validateRemote(agreed);
       const workspace = agreed.finish
-        ? await prepare(root, memory.task + 1, goal, agreed.finish)
+        ? await prepare(
+            root,
+            memory.task + 1,
+            goal,
+            agreed.finish,
+            async (ws) => {
+              if (agreed.tag) await unusedTag(ws, agreed.tag);
+              const { response } = await dialog.showMessageBox(win, {
+                type: "question",
+                message: "검증 통과 후 원격 작업을 실행할까요?",
+                detail: [
+                  ws.repo + " · " + ws.branch + " → " + ws.base,
+                  agreed.finish === "pr" ? "PR 열기" : "PR 열기 및 squash 병합",
+                  agreed.tag ? "릴리즈 " + agreed.tag : "",
+                  ...agreed.checks,
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
+                buttons: ["취소", "승인"],
+                defaultId: 0,
+                cancelId: 0,
+              });
+              if (response !== 1) throw Error("원격 작업 승인을 취소했습니다");
+            },
+          )
         : undefined;
+      if (workspace?.repo) workspace.approval = approval(workspace, agreed);
       host.begin(goal, agreed, workspace);
       remember(root, raw);
+    }
+    if (resume && external(memory.contract.finish)) {
+      session.requireApproval();
+      if (memory.finished) throw Error("완료된 원격 작업입니다");
+      if (memory.publication) {
+        const repair =
+          repairable(memory.publication) &&
+          (
+            await dialog.showMessageBox(win, {
+              message:
+                "멈춘 마무리 확인을 다시 할까요? 기준 브랜치가 바뀌었으면 수정 후 재검증하세요",
+              buttons: ["재조회", "수정 후 재검증", "취소"],
+              cancelId: 2,
+            })
+          ).response;
+        if (repair === 2) return;
+        if (repair !== 1) {
+          session.resumePublication();
+          return;
+        }
+      }
     }
     const where = session.policy()?.ws.path;
     if (where && !existsSync(where))

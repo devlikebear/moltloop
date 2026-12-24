@@ -72,10 +72,13 @@ export async function verify(
   progress: (command: string, index: number) => void,
   timeout = CHECK_TIMEOUT,
   total = TOTAL_TIMEOUT,
+  guard?: () => Promise<void>,
 ) {
   const deadline = Date.now() + total;
   const results: Check[] = [];
   for (const [i, command] of checks.entries()) {
+    if (signal.aborted) break;
+    await guard?.();
     if (signal.aborted) break;
     progress(command, i);
     const left = deadline - Date.now();
@@ -90,6 +93,7 @@ export async function verify(
             tail: "[전체 검증 시간 초과]",
           };
     results.push(result);
+    if (!signal.aborted) await guard?.();
     // Later checks usually depend on earlier ones (test before build).
     if (!result.ok) break;
   }

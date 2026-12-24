@@ -86,7 +86,7 @@ test("without a suggestion the offer gives up and waits", () => {
   vi.advanceTimersByTime(Session.offerDelay * (Session.offerTries + 3));
   expect(writes.filter((w) => w === "\r").length).toBe(Session.offerTries);
   expect(s.status).toMatch(
-    /^완료 보고 · 검증 결과 검토.* · 추천 없음 · 입력 대기$/,
+    /^완료 보고 · 미검증.* · 추천 없음 · 입력 대기$/,
   );
   // A prompt the person types later is theirs, not an unattended step.
   user(s, "mine");
@@ -209,9 +209,9 @@ test("a verified turn records its completion explicitly", () => {
   const { s } = setup();
   s.suggest = false;
   s.hook({ event: "Stop", last: "DONE: ok" });
-  expect(s.memory.finished).toBe("완료 보고 · 검증 결과 검토");
+  expect(s.memory.finished).toBe("완료 보고 · 미검증");
   expect(log(s.memory)).toMatch(
-    / finished · 완료 보고 · 검증 결과 검토$/m,
+    / finished · 완료 보고 · 미검증$/m,
   );
   user(s, "one more");
   expect(s.memory.finished).toBe("");
@@ -230,7 +230,7 @@ test("a swap carries the settled status into the offer's outcome", () => {
   // No suggestion appears: the outcome keeps the completion in view.
   vi.advanceTimersByTime(Session.offerDelay * (Session.offerTries + 3));
   expect(next.status).toBe(
-    "완료 보고 · 검증 결과 검토 · 추천 없음 · 입력 대기",
+    "완료 보고 · 미검증 · 추천 없음 · 입력 대기",
   );
 });
 
@@ -247,6 +247,6 @@ test("a swap from a session without the settled field still builds the outcome",
   next.connect();
   vi.advanceTimersByTime(Session.offerDelay * (Session.offerTries + 3));
   expect(next.status).toBe(
-    "완료 보고 · 검증 결과 검토 · 추천 없음 · 입력 대기",
+    "완료 보고 · 미검증 · 추천 없음 · 입력 대기",
   );
 });
