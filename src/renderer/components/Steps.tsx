@@ -1,6 +1,6 @@
 import { Icon } from "./Icon";
 // The goal flow: choose the project folder, write a goal, refine it with
-// Claude, agree on completion and verification terms, then run. One stage
+// the chosen CLI, agree on completion and verification terms, then run. One stage
 // is current at a time.
 const STEPS = ["프로젝트", "목표", "구체화", "조건 합의", "실행"];
 export function Steps({ step }: { step: number }) {

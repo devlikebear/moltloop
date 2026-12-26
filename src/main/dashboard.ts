@@ -5,6 +5,8 @@ import {
   publicationText,
   stripAttached,
   written,
+  PRODUCT,
+  providerOf,
   type Board,
   type BoardItem,
   type BoardRecord,
@@ -276,7 +278,12 @@ export class Scanner {
         .map(({ time, kind, text }) => ({
           time,
           kind,
-          text: kind === "publication" ? publicationText(text) : text,
+          text:
+            kind === "publication"
+              ? publicationText(text)
+              : kind === "provider"
+                ? PRODUCT[providerOf(text)]
+                : text,
         })),
     } satisfies BoardRecord;
   }

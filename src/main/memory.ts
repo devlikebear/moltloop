@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { contract, type Contract, type HistoryEntry } from "../shared";
+import {
+  contract,
+  providerOf,
+  type Contract,
+  type HistoryEntry,
+  type Provider,
+} from "../shared";
 import { parseJSONL } from "./fs";
 import { terms as wrapUp, type Workspace } from "./finish";
 import type { Publication } from "./publish";
@@ -17,7 +23,9 @@ type Kind =
   | "finished"
   | "tool"
   | "contract"
-  | "workspace";
+  | "workspace"
+  // The CLI that runs the task from here on.
+  | "provider";
 export type Entry = { time: string; task: number; kind: Kind; text: string };
 // One history file per folder and slot, named by a hash of both, so a
 // history is found only through its folder and slot.
@@ -84,6 +92,12 @@ export class Memory {
   // The current task's git worktree, when it was started with a finish policy.
   workspace?: Workspace;
   publication?: Publication;
+  // What runs the current task. Records without it are Claude Code's.
+  provider: Provider = "claude";
+  // Hand the current task to a CLI; it stays with the task's record.
+  use(provider: Provider) {
+    if (provider !== this.provider) this.record("provider", provider);
+  }
   savePublication(state: Publication) {
     this.record("publication", JSON.stringify({ version: 1, state }));
   }
@@ -119,6 +133,9 @@ export class Memory {
       case "workspace":
         this.workspace = parse(row.text, (v) => v as Workspace, undefined);
         break;
+      case "provider":
+        this.provider = providerOf(row.text);
+        break;
       case "finished":
         this.outcome = row;
         break;
@@ -132,12 +149,19 @@ export class Memory {
         break;
     }
   }
-  start(goal: string, agreed?: Contract, workspace?: Workspace) {
+  start(
+    goal: string,
+    agreed?: Contract,
+    workspace?: Workspace,
+    provider: Provider = "claude",
+  ) {
     this.task++;
+    this.provider = "claude";
     this.publication = undefined;
     this.contract = NO_TERMS;
     this.workspace = this.outcome = this.legacy = undefined;
     this.record("goal", goal);
+    this.use(provider);
     if (
       agreed &&
       (agreed.criteria.length ||
@@ -161,7 +185,9 @@ export class Memory {
           checks.map((c) => "- " + c).join("\n")
         : "",
       allow.length
-        ? "Pre-approved by the person for this goal (Claude Code permission rules; these run without asking). Use these exact command forms. Anything else still needs permission:\n" +
+        ? (this.provider === "codex"
+            ? "Commands the person listed as acceptable for this goal, as Claude Code permission rules. They are not applied to Codex: ask for approval as usual when one needs it:\n"
+            : "Pre-approved by the person for this goal (Claude Code permission rules; these run without asking). Use these exact command forms. Anything else still needs permission:\n") +
           allow.map((c) => "- " + c).join("\n")
         : "",
       finish && ws ? wrapUp(ws, finish) : "",
@@ -213,6 +239,7 @@ export class Memory {
         r.kind !== "finished" &&
         r.kind !== "contract" &&
         r.kind !== "publication" &&
+        r.kind !== "provider" &&
         r.kind !== "workspace",
     );
     return [

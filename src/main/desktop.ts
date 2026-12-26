@@ -1,14 +1,15 @@
 import { BrowserWindow, dialog, nativeTheme } from "electron";
 import { join } from "node:path";
 import { background, keepOff } from "./background";
-import { binary } from "./claude";
+import { agentOf } from "./provider";
 import { actions, UNLOCKED, UPDATES } from "./actions";
 import { compose, files, saveImage } from "./attach";
 import { refine, turns } from "./refine";
-import { Projects, apply, choice, claudeAsk, suggest } from "./projects";
+import { Projects, apply, choice, askWith, suggest } from "./projects";
 import {
   assertScope,
   contract,
+  providerOf,
   type ActName,
   type WindowDetails,
 } from "../shared";
@@ -45,7 +46,7 @@ export function open(host: Host, store: string) {
       type: "warning",
       message: "실행 중인 작업이 있습니다",
       detail:
-        "지금 닫으면 실행 중인 Claude Code 세션이 모두 종료됩니다. 기록은 남아 다음에 이어서 실행할 수 있습니다.",
+        "지금 닫으면 실행 중인 세션이 모두 종료됩니다. 기록은 남아 다음에 이어서 실행할 수 있습니다.",
       buttons: ["모두 종료하고 닫기", "취소"],
       defaultId: 1,
       cancelId: 1,
@@ -78,6 +79,7 @@ export function open(host: Host, store: string) {
       draft: unknown,
       paths: unknown,
       terms: unknown,
+      provider: unknown,
     ) => {
       if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
       assertScope(key, host.scope());
@@ -94,6 +96,7 @@ export function open(host: Host, store: string) {
           files(paths),
           job.signal,
           contract(terms),
+          providerOf(provider),
         );
       } finally {
         if (refining === job) refining = undefined;
@@ -127,14 +130,15 @@ export function open(host: Host, store: string) {
       if (action === "suggest") {
         // Every recent folder is a candidate, registered or not.
         for (const path of host.recent()) remember(path);
+        const p = (payload ?? {}) as { goal?: unknown; provider?: unknown };
         matching?.abort();
         const job = new AbortController();
         matching = job;
         try {
           return await suggest(
-            clip(payload, 4000),
+            clip(p.goal, 4000),
             projects.list(),
-            claudeAsk,
+            askWith(providerOf(p.provider)),
             job.signal,
           );
         } finally {
@@ -142,11 +146,15 @@ export function open(host: Host, store: string) {
         }
       }
       if (action === "use") {
-        const p = (payload ?? {}) as { choice?: unknown; goal?: unknown };
+        const p = (payload ?? {}) as {
+          choice?: unknown;
+          goal?: unknown;
+          provider?: unknown;
+        };
         const goal = clip(p.goal, 8000);
         const project = apply(projects, choice(p.choice));
         if (goal.trim()) projects.touch(project.root, goal);
-        host.project(project.root, goal);
+        host.project(project.root, goal, providerOf(p.provider));
         return project;
       }
       throw Error("알 수 없는 프로젝트 요청입니다");
@@ -245,7 +253,10 @@ export function open(host: Host, store: string) {
     load: () =>
       win.loadFile(join(import.meta.dirname, "../renderer/index.html")),
     details: (): WindowDetails => ({
-      installed: !!binary(),
+      installed: {
+        claude: !!agentOf("claude").binary(),
+        codex: !!agentOf("codex").binary(),
+      },
       error,
       busy: isBusy(),
     }),

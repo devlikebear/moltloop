@@ -1,4 +1,4 @@
-import { written, type Draft } from "../shared";
+import { providerOf, written, type Draft, type Provider } from "../shared";
 import { readJSONSafe, writeJSON } from "./fs";
 const EMPTY: Draft = {
   goal: "",
@@ -7,7 +7,10 @@ const EMPTY: Draft = {
   goalFiles: [],
   promptFiles: [],
 };
+// Choosing Codex counts as content: it must survive a restart.
+const chosen = (d?: Draft) => providerOf(d?.provider) !== "claude";
 const blank = (d: Draft) =>
+  !chosen(d) &&
   !written(d) &&
   !d.message?.trim() &&
   !d.note?.trim() &&
@@ -40,16 +43,29 @@ export class Drafts {
     this.save();
   }
   // Put a goal into the composer, keeping the rest of its draft.
-  write(key: string, goal: string) {
-    this.set(key, { ...EMPTY, ...this.all[key], goal });
+  write(key: string, goal: string, provider?: Provider) {
+    this.set(key, {
+      ...EMPTY,
+      ...this.all[key],
+      goal,
+      ...(provider && { provider }),
+    });
   }
-  // The goal being written moves along to another folder.
+  // The goal being written moves along to another folder. With nothing
+  // written yet, only the chosen provider does.
   move(from: string, to: string) {
     const draft = this.all[from];
-    if (from === to || !written(draft)) return;
+    if (from === to || !draft) return;
+    if (!written(draft)) return this.carry(from, to);
     this.all[to] = draft;
     delete this.all[from];
     this.save();
+  }
+  // Only the chosen provider goes along, never over a goal written there.
+  carry(from: string, to: string) {
+    const provider = this.all[from]?.provider;
+    if (from === to || !provider || written(this.all[to])) return;
+    this.set(to, { ...EMPTY, ...this.all[to], provider });
   }
   // The goal started under a new scope: its composer text is done with, but
   // an unsent instruction or note stays with the lane.

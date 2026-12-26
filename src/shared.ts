@@ -22,7 +22,34 @@ export function canSwitch(s: {
 }) {
   return !s.waiting && !s.running && !s.sending;
 }
-export type Turn = { role: "user" | "ai"; text: string; ready?: boolean };
+// The CLI that suggests a project, refines a goal and runs it. Anything saved
+// before there was a choice was Claude Code's.
+export const PROVIDERS = ["claude", "codex"] as const;
+export type Provider = (typeof PROVIDERS)[number];
+export const providerOf = (value: unknown): Provider =>
+  value === "codex" ? "codex" : "claude";
+// The product, and how it is called in a sentence.
+export const PRODUCT: Record<Provider, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+};
+export const SHORT: Record<Provider, string> = {
+  claude: "Claude",
+  codex: "Codex",
+};
+export const INSTALL: Record<Provider, string> = {
+  claude:
+    "Claude Code 설치가 필요합니다 · 터미널에서 claude를 설치하고 로그인하세요",
+  codex:
+    "Codex 설치가 필요합니다 · 터미널에서 npm install -g @openai/codex로 설치하고 codex login으로 로그인하세요",
+};
+// by: who answered, on the AI's turns.
+export type Turn = {
+  role: "user" | "ai";
+  text: string;
+  ready?: boolean;
+  by?: Provider;
+};
 // Agreed before a goal starts. criteria: observable outcomes Claude must show.
 // checks: shell commands Moltloop itself runs in the project folder after
 // Claude writes DONE; DONE counts only when every command exits 0.
@@ -117,7 +144,9 @@ export type Draft = {
   note: string;
   goalFiles: string[];
   promptFiles: string[];
-  // Goal refinement conversation with Claude, kept until the goal starts.
+  // Absent in drafts from before the choice: Claude Code.
+  provider?: string;
+  // Goal refinement conversation, kept until the goal starts.
   chat?: Turn[];
   answer?: string;
   // Completion and verification conditions being agreed, one per line.
@@ -186,7 +215,7 @@ export const ATTACH_MARKER = " (Attached files, read each with your tools: ";
 export const stripAttached = (goal: string) => goal.split(ATTACH_MARKER)[0];
 
 // What a lane is doing, for its color and icon; status holds the wording.
-// ready: no goal yet. starting: Claude Code is opening. working: a turn, a
+// ready: no goal yet. starting: the CLI is opening. working: a turn, a
 // check or a scheduled retry is underway. attention: only the person can
 // unblock it. input: idle in an open session. done: the goal finished.
 // paused: the session closed before the goal finished.
@@ -203,6 +232,7 @@ export type LaneSummary = {
   mood: Mood;
   active: boolean;
   current: boolean;
+  provider: Provider;
 };
 // The steps of a remote wrap-up, as shown to the person.
 export const PUBLICATION_STEPS = {
@@ -322,9 +352,9 @@ export type ActName =
   | "open"
   | "create"
   | "forget";
-// The window's own part of the state: Claude installation and the last error.
+// The window's own part of the state: which CLIs are installed and the last error.
 export type WindowDetails = {
-  installed: boolean;
+  installed: Record<Provider, boolean>;
   error: string;
   busy: boolean;
 };
@@ -350,6 +380,8 @@ export type AppState = WindowDetails & {
   suggest: boolean;
   count: number;
   goal: string;
+  // What runs, or last ran, the current goal.
+  provider: Provider;
   // How the current goal ended, or "" while work remains.
   finished: string;
   contract: Contract;
@@ -368,7 +400,7 @@ export type AppState = WindowDetails & {
   verified: boolean;
   safe: boolean;
 };
-// Home dashboard. running: a live Claude Code session. waiting: a draft not
+// Home dashboard. running: a live session. waiting: a draft not
 // started yet, or a folder/slot's current goal that is neither finished nor
 // running. done: tasks recorded as finished.
 export type BoardGroup = "running" | "waiting" | "done";

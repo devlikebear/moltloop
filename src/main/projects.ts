@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -9,12 +9,14 @@ import {
   realpathSync,
   rmSync,
 } from "node:fs";
-import { claudeStructured, parseStructuredResult } from "./claude";
+import { parseStructuredResult } from "./claude";
+import { agentOf } from "./provider";
 import { writeJSON } from "./fs";
 import type {
   ProjectChoice,
   ProjectSuggestion,
   ProjectSummary,
+  Provider,
 } from "../shared";
 // Projects: one folder is one project, the same unit as a lane. The registry
 // lives in <home>/.moltloop/projects.json; new projects are created under
@@ -157,7 +159,7 @@ export function slugify(name: string) {
       .replace(/-+$/, "") || "project"
   );
 }
-// Automatic matching: Claude reads the goal and the project list and names
+// Automatic matching: the chosen CLI reads the goal and the project list and names
 // the best existing project, or proposes a name for a new one.
 export const matchSchema = {
   type: "object",
@@ -209,7 +211,7 @@ export function parseMatch(
     reason: reason || "맞는 기존 프로젝트가 없습니다",
   };
 }
-// Runs one structured Claude call; replaced by a fake in tests.
+// Runs one structured call; replaced by a fake in tests.
 export type Ask = (
   prompt: string,
   schema: object,
@@ -231,9 +233,18 @@ export async function suggest(
 export function structured(chunks: string[], code: number | null): unknown {
   return parseStructuredResult(chunks, code);
 }
-// claude -p without tools, run outside any project.
-export const claudeAsk: Ask = (prompt, schema, signal) =>
-  claudeStructured(prompt, schema, signal, "프로젝트 찾기를 취소했습니다");
+// The chosen CLI without tools, run outside any project.
+export const askWith =
+  (provider: Provider): Ask =>
+  (prompt, schema, signal) =>
+    agentOf(provider).ask({
+      prompt,
+      schema,
+      signal,
+      cwd: tmpdir(),
+      timeout: 120000,
+      cancelMessage: "프로젝트 찾기를 취소했습니다",
+    });
 export type Choice = ProjectChoice;
 export function choice(raw: unknown): Choice {
   const c = (raw ?? {}) as Record<string, unknown>;

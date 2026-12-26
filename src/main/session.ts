@@ -2,11 +2,11 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, type IPty } from "node-pty";
-import { binary } from "./claude";
+import { agentOf } from "./provider";
 import { Memory } from "./memory";
 import { decide } from "../policy/retry";
 import { createHash } from "node:crypto";
-import { automatic, keys, LIMIT, next, retryDelay } from "./goal";
+import { automatic, LIMIT, next, retryDelay } from "./goal";
 import { verify, summary, feedback } from "./verify";
 import {
   inspect,
@@ -29,36 +29,9 @@ import {
 const AWAITING = " · 추천 프롬프트 대기";
 const STARTING = "시작 중 · 터미널 확인";
 const BACKGROUND = "백그라운드 작업 대기";
-const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const protocol =
   "Work toward the current goal. Verify end to end with your native tools when requested. End with a line DONE: followed by evidence only when verified, or BLOCKED: followed by the required user action. Otherwise describe progress. Never approve your own permissions.";
-// Settings for the Claude Code run: Moltloop's hooks, plus the permission
-// rules the person approved for the current goal. Narrow allow rules stay in
-// effect in auto mode and are resolved before its classifier.
-export function settings(command: string, allow: string[]) {
-  const hooks = Object.fromEntries(
-    [
-      "SessionStart",
-      "UserPromptSubmit",
-      "PostToolUse",
-      "PermissionRequest",
-      "Notification",
-      "Stop",
-      "StopFailure",
-    ].map((name) => [
-      name,
-      // Stop may run the agreed verification commands before answering.
-      [
-        {
-          hooks: [
-            { type: "command", command, timeout: name === "Stop" ? 3600 : 6 },
-          ],
-        },
-      ],
-    ]),
-  );
-  return allow.length ? { hooks, permissions: { allow } } : { hooks };
-}
+export { settings } from "./provider";
 // The status once Claude's session is gone. A finished goal keeps how it ended,
 // so an unverified one does not turn into a plain completion. Not a method: the
 // terminal's owner may be a Session of an older version after a rollback.
@@ -103,6 +76,14 @@ export class Session {
   // Running the agreed verification commands after a DONE.
   private checking?: AbortController;
   private closing?: AbortController;
+  // What runs the goal. Kept in the goal's record, so a manager swap and a
+  // restart both find it there.
+  get provider() {
+    return this.memory.provider;
+  }
+  private get agent() {
+    return agentOf(this.provider);
+  }
   get finishing() {
     return !!this.closing;
   }
@@ -248,7 +229,7 @@ export class Session {
       timer: setTimeout(() => {
         this.pending = undefined;
         if (!this.live(term)) return;
-        const [value, submit] = keys(
+        const [value, submit] = this.agent.keys(
           "Continue the current goal. The previous turn ended with an API error (" +
             failure.error +
             "). Check the actual state first.",
@@ -341,6 +322,7 @@ export class Session {
     signal?: AbortSignal,
   ): object | Promise<object> {
     if (this.finishing || this.checking) return {};
+    if (!this.agent.events.includes(e.event)) return {};
     let response = {};
     switch (e.event) {
       case "SessionStart":
@@ -480,7 +462,12 @@ export class Session {
       this.settled = settled;
       this.memory.finish(settled);
     }
-    if (action === "review" && this.suggest && this.auto) {
+    if (
+      action === "review" &&
+      this.agent.suggests &&
+      this.suggest &&
+      this.auto
+    ) {
       if (this.count < LIMIT) {
         this.status += AWAITING;
         this.offer();
@@ -732,9 +719,10 @@ export class Session {
     ];
   }
   async open(root: string, resume: boolean) {
-    const claude = binary();
-    if (!claude || this.pty)
-      throw Error("Claude 설치 또는 실행 상태를 확인하세요");
+    const { agent } = this;
+    const file = agent.binary();
+    if (!file) throw Error(agent.missing);
+    if (this.pty) throw Error("실행 중입니다");
     const dir = mkdtempSync("/tmp/molt-"),
       path = join(dir, "events"),
       // The hook runs from this session's private folder, not the folder the
@@ -744,7 +732,7 @@ export class Session {
     const channel = this.channel;
     const server = createServer((socket) => {
       let data = "";
-      // Claude Code cancelled the hook (Esc, timeout): stop its work.
+      // The CLI cancelled the hook (Esc, timeout): stop its work.
       const gone = new AbortController();
       socket.on("close", () => gone.abort());
       socket.on("error", () => {});
@@ -764,13 +752,6 @@ export class Session {
       server.once("error", reject);
       server.listen(path, resolve);
     });
-    const command =
-      "ELECTRON_RUN_AS_NODE=1 " +
-      quote(process.execPath) +
-      " --experimental-strip-types " +
-      quote(hook) +
-      " " +
-      quote(path);
     this.halt();
     this.root = root;
     this.failures = [];
@@ -790,24 +771,22 @@ export class Session {
         } catch {}
       });
     try {
-      const term = spawn(
-        claude,
-        [
-          "--settings",
-          JSON.stringify(settings(command, this.allowed())),
-          "--",
-          resume
-            ? "Resume the current goal from the Moltloop context. Check actual files first."
-            : "Work on the current goal supplied by Moltloop. If context is unavailable respond BLOCKED: missing goal.",
-        ],
-        {
-          cwd: root,
-          name: "xterm-256color",
-          cols: 100,
-          rows: 24,
-          env: { ...process.env, TERM: "xterm-256color" },
-        },
-      );
+      const { args, env } = await agent.launch({
+        hook,
+        socket: path,
+        allow: this.allowed(),
+        prompt: resume
+          ? "Resume the current goal from the Moltloop context. Check actual files first."
+          : "Work on the current goal supplied by Moltloop. If context is unavailable respond BLOCKED: missing goal.",
+        workspace: this.policy()?.ws,
+      });
+      const term = spawn(file, args, {
+        cwd: root,
+        name: "xterm-256color",
+        cols: 100,
+        rows: 24,
+        env: { ...process.env, ...env, TERM: "xterm-256color" },
+      });
       this.pty = term;
       term.onData((data) => channel.owner.output(data));
       term.onExit(() => {
@@ -827,6 +806,8 @@ export class Session {
       });
     } catch (err) {
       cleanup();
+      this.waiting = false;
+      this.status = ended(this.memory.finished);
       throw err;
     }
   }
@@ -835,13 +816,13 @@ export class Session {
     if (this.locked) throw Error("검증·마무리 중입니다");
     if (!term || this.waiting)
       throw Error("터미널에서 먼저 권한 요청을 확인하세요");
-    const [value, submit] = keys(text, now);
+    const [value, submit] = this.agent.keys(text, now);
     if (this.sending) throw Error("이전 입력을 전송 중입니다");
     this.cancel();
     this.sending = true;
     try {
       term.write(value);
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await new Promise((resolve) => setTimeout(resolve, this.agent.pause));
       if (this.channel.owner !== this || this.pty !== term || this.waiting)
         throw Error("전송을 확인할 수 없습니다. 터미널을 확인하세요");
       term.write(submit);

@@ -1041,3 +1041,199 @@ exec /bin/sh -c "$c"
   }
   console.log("PASS remote policy");
 }
+{
+  // A goal with Codex from the choice to the merged commit: the suggestion,
+  // the refinement and the run all use the stand-in codex, never claude.
+  const state = join(dir, "codex"),
+    project = join(state, "codex project"),
+    bin = join(state, "bin"),
+    out = join(state, "out");
+  for (const path of [state, project, bin, out]) mkdirSync(path);
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh\ntouch "$MOLT_SMOKE_OUT/claude-called"\nexit 1\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(
+    join(bin, "codex"),
+    `#!/usr/bin/env node
+const fs=require('node:fs'),{execSync}=require('node:child_process')
+const args=process.argv.slice(2),out=process.env.MOLT_SMOKE_OUT
+if(args[0]==='exec'){
+ if(args[args.indexOf('--sandbox')+1]!=='read-only')process.exit(2)
+ let input='';process.stdin.setEncoding('utf8').on('data',s=>input+=s).on('end',()=>{
+  const match=input.startsWith('Pick the project folder')
+  fs.writeFileSync(out+(match?'/match.txt':'/refine.txt'),input)
+  const turns=(input.match(/^\\[Person\\]/gm)||[]).length
+  const answer=match
+   ?{project:'',name:'codex new',reason:'codex found no fit'}
+   :{reply:'codex question '+turns+'?',goal:'codex refined goal',criteria:['codex criterion'],checks:['test -f feature.txt'],allow:[],finish:'local',ready:turns>1}
+  for(const e of [{type:'thread.started'},{type:'turn.started'},{type:'item.completed',item:{type:'agent_message',text:JSON.stringify(answer)}},{type:'turn.completed',usage:{}}])console.log(JSON.stringify(e))
+ })
+ return
+}
+const hooks={}
+for(const a of args){const m=a.match(/^hooks\\.(\\w+)=.*?command=("(?:[^"\\\\]|\\\\.)*")/);if(m)hooks[m[1]]=JSON.parse(m[2])}
+const run=(name,data)=>JSON.parse(execSync(hooks[name],{input:JSON.stringify({hook_event_name:name,...data})}))
+const log=(name,value)=>fs.writeFileSync(out+'/'+name,typeof value==='string'?value:JSON.stringify(value))
+log('args.json',args);log('cwd.txt',process.cwd())
+log('context.txt',run('SessionStart',{source:'startup'}).hookSpecificOutput.additionalContext)
+run('UserPromptSubmit',{prompt:args.at(-1)})
+if(process.cwd().includes('/.moltloop/worktrees/')){
+ log('partial.json',run('Stop',{last_assistant_message:'partial'}))
+ fs.writeFileSync('other.txt','x\\n')
+ log('first.json',run('Stop',{last_assistant_message:'DONE: nothing yet'}))
+ fs.renameSync('other.txt','feature.txt')
+ execSync('git add feature.txt && git commit -qm feature')
+ log('second.json',run('Stop',{last_assistant_message:'DONE: committed'}))
+ setInterval(()=>{},1000)
+ return
+}
+process.stdin.setRawMode(true)
+run('Stop',{last_assistant_message:'BLOCKED: codex needs a login'})
+let typed=''
+process.stdin.on('data',chunk=>{
+ log('typed.txt',typed+=chunk)
+ if(chunk.includes(9)){run('UserPromptSubmit',{prompt:'x'});run('Stop',{last_assistant_message:'DONE: codex verified'})}
+})
+`,
+    { mode: 0o755 },
+  );
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: project, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "smoke@example.com");
+  git("config", "user.name", "smoke");
+  writeFileSync(join(project, "readme.txt"), "hi\n");
+  git("add", ".");
+  git("commit", "-qm", "init");
+  const read = (name: string) => readFileSync(join(out, name), "utf8");
+  for (const first of [true, false]) {
+    const app = await launch({
+      cwd: project,
+      args: [resolve("."), "--user-data-dir=" + join(state, "data")],
+      env: {
+        ...process.env,
+        MOLTLOOP_HOME: state,
+        PATH: bin + ":" + process.env.PATH,
+        MOLT_SMOKE_OUT: out,
+      },
+    });
+    try {
+      const p = await app.firstWindow();
+      p.setDefaultTimeout(15000);
+      await app.evaluate(({ dialog }) => {
+        dialog.showMessageBoxSync = () => 0;
+      });
+      const claude = p.getByRole("radio", { name: /Claude Code/ });
+      const codex = p.getByRole("radio", { name: /Codex/ });
+      if (first) {
+        await create(p);
+        // Claude Code is the default; the choice alone is kept.
+        assert.ok(await claude.isChecked());
+        await codex.check();
+        await p.getByRole("button", { name: "바꾸기" }).click();
+        await p.getByRole("button", { name: "Codex 추천" }).waitFor();
+        // Saved after the pause in input.
+        await toHome(p);
+        continue;
+      }
+      await toWork(p);
+      await p.locator(".composer").waitFor();
+      assert.ok(await codex.isChecked(), "the choice survives a relaunch");
+      await p.getByRole("button", { name: "바꾸기" }).click();
+      await p.getByLabel("어떤 작업인가요?").fill("codex topic");
+      await p.getByRole("button", { name: "Codex 추천" }).click();
+      await p.getByText(/codex found no fit/).waitFor();
+      assert.equal(
+        await p.getByLabel("새 프로젝트 이름").inputValue(),
+        "codex new",
+      );
+      assert.match(read("match.txt"), /codex topic$/);
+      await p.getByRole("button", { name: "취소", exact: true }).click();
+      const goal = p.locator(".composer textarea");
+      const terms = p.locator(".contract textarea");
+      await goal.fill("codex idea");
+      await p.getByRole("button", { name: "AI와 구체화" }).click();
+      await p.getByText("codex question 1?").waitFor();
+      await p
+        .locator('.refine li[data-role="ai"] small', { hasText: "Codex" })
+        .waitFor();
+      const filled = async () => {
+        assert.equal(await goal.inputValue(), "codex refined goal");
+        assert.equal(await terms.nth(0).inputValue(), "codex criterion");
+        assert.equal(await terms.nth(1).inputValue(), "test -f feature.txt");
+        assert.equal(await p.locator(".refine li").count(), 2);
+      };
+      await filled();
+      // Changing the tool midway keeps the conversation, goal and terms. The
+      // rules written for Claude stay, marked as not applied to Codex.
+      await claude.check();
+      await filled();
+      await terms.nth(2).fill("Bash(npm i x)");
+      await codex.check();
+      await filled();
+      await p.getByText(/Codex에는 적용되지 않습니다/).waitFor();
+      await p.getByPlaceholder(/답변하거나/).fill("yes");
+      await p.getByPlaceholder(/답변하거나/).press("Enter");
+      await p.getByText(/목표와 조건이 준비됐습니다/).waitFor();
+      assert.equal(await terms.nth(2).inputValue(), "Bash(npm i x)");
+      await p.screenshot({ path: join(dir, "codex-refine.png") });
+      // The goal runs in its worktree and ends merged.
+      const start = p.getByRole("button", { name: /새 목표 시작/ });
+      await start.click();
+      await p
+        .locator("main article", { hasText: "완료 · 로컬 병합 · 정리 완료" })
+        .waitFor();
+      assert.match(read("cwd.txt"), /\.moltloop\/worktrees\/1$/);
+      assert.match(
+        read("context.txt"),
+        /Current goal:\ncodex refined goal\n[\s\S]*- codex criterion\n[\s\S]*Wrap-up policy/,
+      );
+      const args = read("args.json");
+      assert.ok(args.includes('"workspace-write"'), args);
+      assert.doesNotMatch(args, /dangerously|danger-full-access|npm i x/);
+      assert.equal(JSON.parse(read("partial.json")).decision, "block");
+      assert.match(
+        JSON.parse(read("first.json")).reason,
+        /test -f feature\.txt|Uncommitted/,
+      );
+      assert.deepEqual(JSON.parse(read("second.json")), {});
+      assert.equal(git("show", "main:feature.txt"), "x");
+      // In the chosen folder, with only the controls Codex has.
+      await codex.check();
+      await goal.fill("codex plain goal");
+      await terms.nth(0).fill("c");
+      await p.getByLabel("마무리 정책").selectOption("off");
+      await start.click();
+      await p.getByText(/codex needs a login/).waitFor();
+      assert.equal(read("cwd.txt"), realpathSync(project));
+      const commands = p.getByRole("group", { name: "Codex 명령" });
+      assert.deepEqual(await commands.getByRole("button").allInnerTexts(), [
+        "모델 · 추론 강도",
+        "MCP",
+      ]);
+      assert.ok(
+        await p.getByRole("button", { name: /추천 자동 입력/ }).isDisabled(),
+      );
+      await p.screenshot({ path: join(dir, "codex-work.png") });
+      await p.getByPlaceholder(/추가 지시/).fill("logged in");
+      await p.getByRole("button", { name: /대기열/ }).click();
+      await p
+        .locator(".goalbar")
+        .getByText(/완료 보고 · 미검증$/)
+        .waitFor();
+      assert.equal(read("typed.txt"), "logged in\t");
+      await p.getByRole("button", { name: "종료", exact: true }).click();
+      await p.locator("article.last").waitFor();
+      assert.ok(!existsSync(join(out, "claude-called")), "claude was called");
+    } catch (e) {
+      const p = await app.firstWindow();
+      console.log((await p.locator("body").innerText()).slice(0, 1200));
+      throw e;
+    } finally {
+      await app.close();
+    }
+  }
+  console.log("PASS codex");
+}

@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
+import { providerOf, SHORT } from "../../shared";
 import type { Form } from "../hooks/useForm";
 import type { Goal } from "../hooks/useGoal";
 import { enter } from "../ui";
 import { Markdown } from "./Markdown";
-// The goal refinement conversation with Claude.
+// The goal refinement conversation; each answer names the CLI that gave it.
 export function RefineChat({
   f,
   g,
@@ -30,7 +31,7 @@ export function RefineChat({
       <ol ref={log} aria-live="polite">
         {chat.map((t, i) => (
           <li key={i} data-role={t.role}>
-            <small>{t.role === "user" ? "나" : "Claude"}</small>
+            <small>{t.role === "user" ? "나" : SHORT[providerOf(t.by)]}</small>
             {t.role === "ai" ? <Markdown text={t.text} /> : t.text}
             {t.ready && i === chat.length - 1 && (
               <em>
@@ -41,7 +42,7 @@ export function RefineChat({
         ))}
         {thinking && (
           <li data-role="ai" className="thinking">
-            <small>Claude</small>
+            <small>{SHORT[g.provider]}</small>
             <span>프로젝트를 살펴보며 목표를 다듬는 중</span>
             <button className="link" onClick={() => window.loop.refineCancel()}>
               취소

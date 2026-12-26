@@ -1,5 +1,12 @@
 import type { ReactNode } from "react";
-import type { AppState } from "../../shared";
+import {
+  INSTALL,
+  PRODUCT,
+  providerOf,
+  SHORT,
+  type AppState,
+  type Provider,
+} from "../../shared";
 import type { Act } from "../ui";
 import { Icon } from "./Icon";
 function Notice({
@@ -31,16 +38,20 @@ function Notice({
 export function Notices({
   s,
   act,
+  choice,
   enabled,
   problem,
   dismiss,
 }: {
   s: AppState;
   act: Act;
+  // The CLI chosen for the goal being written.
+  choice: Provider;
   enabled: boolean;
   problem: string;
   dismiss: () => void;
 }) {
+  const running = providerOf(s.provider);
   return (
     <div className="notices">
       {s.phase === "preview" && !s.safe && (
@@ -53,17 +64,19 @@ export function Notices({
           앱 버전이 일치하지 않아 첨부를 중지했습니다. 새 버전을 검증하세요.
         </Notice>
       )}
-      {!s.installed && (
+      {!s.active && !s.installed[choice] && (
         <Notice>
-          Claude Code를 찾지 못했습니다. 터미널에서 <code>claude</code>를
-          설치하고 로그인한 뒤 Moltloop를 다시 여세요.
+          {PRODUCT[choice]}를 찾지 못했습니다. {INSTALL[choice]}. 설치한 뒤
+          Moltloop를 다시 여세요.
         </Notice>
       )}
       {s.failure && <Notice>{s.failure}</Notice>}
       {s.active && s.mood === "starting" && (
         <Notice tone="info">
-          Claude Code를 여는 중입니다. 처음 여는 폴더라면 아래 터미널에서 신뢰
-          여부를 선택하세요.
+          {PRODUCT[running]}를 여는 중입니다. 처음 여는 폴더라면 아래 터미널에서
+          신뢰 여부를 선택하세요.
+          {running === "codex" &&
+            " 훅 검토 화면이 나오면 Moltloop 훅을 확인하고 신뢰해야 목표 전달, 자동 진행과 검증이 동작합니다."}
         </Notice>
       )}
       {s.reason ? (
@@ -74,7 +87,8 @@ export function Notices({
         s.active &&
         s.mood === "attention" && (
           <Notice tone="ask">
-            <b>권한 확인 필요</b> · 아래 터미널에서 Claude의 요청에 답하세요
+            <b>권한 확인 필요</b> · 아래 터미널에서 {SHORT[running]}의 요청에
+            답하세요
           </Notice>
         )
       )}

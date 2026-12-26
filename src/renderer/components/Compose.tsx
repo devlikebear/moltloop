@@ -1,5 +1,12 @@
 import { useState } from "react";
-import { stripAttached, type AppState } from "../../shared";
+import {
+  PRODUCT,
+  PROVIDERS,
+  providerOf,
+  SHORT,
+  stripAttached,
+  type AppState,
+} from "../../shared";
 import type { Form } from "../hooks/useForm";
 import type { Goal } from "../hooks/useGoal";
 import { enter, type Act } from "../ui";
@@ -8,6 +15,7 @@ import { ContractFields } from "./ContractFields";
 import { GoalFlow, Pipeline } from "./GoalFlow";
 import { Icon } from "./Icon";
 import { ProjectPicker, type Finding } from "./ProjectPicker";
+import { ProviderPicker } from "./ProviderPicker";
 import { RefineChat } from "./RefineChat";
 // Preparing a goal: its project, the goal itself, the agreed terms and the
 // refinement conversation. The action bar stays in view below them.
@@ -35,6 +43,8 @@ export function Compose({
   const talking = chat.length > 0 || g.thinking;
   // The person opened the project choices during the conversation.
   const [roomy, widen] = useState(false);
+  // A stopped goal resumes with what ran it, unless another is picked here.
+  const [by, resumeWith] = useState(providerOf(s.provider));
   const resumable = !!s.goal && !s.finished;
   // Exactly one primary action per stage. A found project waiting for
   // consent comes first.
@@ -69,10 +79,17 @@ export function Compose({
                     : "어떤 목표를 달성할까요?"}
             </h1>
           )}
+          <ProviderPicker
+            s={s}
+            value={f.provider}
+            set={(provider) => f.patch({ provider })}
+            locked={g.locked || s.busy || s.preview || !!finding}
+          />
           <ProjectPicker
             s={s}
             act={act}
             goal={f.goal}
+            provider={f.provider}
             finding={finding}
             find={find}
             lead={lead === "folder"}
@@ -86,8 +103,8 @@ export function Compose({
           />
           {!s.chosen && (
             <p className="lead">
-              고른 폴더에서 Claude Code가 실제 권한으로 실행됩니다. 처음 여는
-              폴더는 신뢰 여부를 직접 선택합니다.
+              고른 폴더에서 {PRODUCT[f.provider]}가 실제 권한으로 실행됩니다.
+              처음 여는 폴더는 신뢰 여부를 직접 선택합니다.
             </p>
           )}
           {s.chosen && s.goal && !talking && (
@@ -102,10 +119,24 @@ export function Compose({
                 )}
                 <p>{stripAttached(s.goal)}</p>
               </div>
+              <select
+                aria-label="이어서 실행할 도구"
+                title="멈춘 목표를 이어서 실행할 도구입니다. 목표, 지시와 검증 기록은 그대로 전달합니다"
+                disabled={g.locked || s.busy || s.preview}
+                value={by}
+                onChange={(e) => resumeWith(providerOf(e.target.value))}
+              >
+                {PROVIDERS.map((p) => (
+                  <option key={p} value={p}>
+                    {PRODUCT[p]}
+                    {s.installed[p] ? "" : " · 설치 안 됨"}
+                  </option>
+                ))}
+              </select>
               <button
                 className={tone("resume")}
                 disabled={g.locked || s.busy || s.preview}
-                onClick={() => g.start("resume")}
+                onClick={() => g.start("resume", by)}
               >
                 <Icon name="play" /> 이어서 실행
               </button>
@@ -120,7 +151,7 @@ export function Compose({
                   placeholder={
                     resumable
                       ? "또는 새 목표를 적으세요"
-                      : "이루고 싶은 결과를 적으세요. 대략 적어도 Claude와 함께 다듬을 수 있습니다"
+                      : `이루고 싶은 결과를 적으세요. 대략 적어도 ${SHORT[f.provider]}와 함께 다듬을 수 있습니다`
                   }
                   readOnly={g.locked}
                   value={f.goal}
@@ -128,7 +159,7 @@ export function Compose({
                   onKeyDown={(e) => {
                     if (!enter(e)) return;
                     // Enter sends: start once terms are agreed, otherwise
-                    // begin refining the goal with Claude.
+                    // begin refining the goal.
                     e.preventDefault();
                     if (g.canStart) g.start("start");
                     else if (!chat.length && g.canRefine) g.ask(f.goal);
@@ -175,7 +206,7 @@ export function Compose({
           {!talking && (
             <button
               className={tone("refine")}
-              title="Claude가 프로젝트를 살펴보고 질문하며 목표와 완료 조건을 함께 다듬습니다"
+              title={`${SHORT[f.provider]}가 프로젝트를 살펴보고 질문하며 목표와 완료 조건을 함께 다듬습니다`}
               disabled={!g.canRefine}
               onClick={() => g.ask(f.goal)}
             >

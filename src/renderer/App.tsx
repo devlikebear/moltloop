@@ -185,6 +185,7 @@ function Workspace({
         <Notices
           s={s}
           act={act}
+          choice={f.provider}
           enabled={enabled}
           problem={problem}
           dismiss={() => report("")}

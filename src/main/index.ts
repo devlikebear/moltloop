@@ -38,6 +38,7 @@ import {
   type MenuCommand,
   type Mood,
   type Output,
+  type Provider,
 } from "../shared";
 import type * as Desktop from "./desktop";
 type View = ReturnType<typeof Desktop.open>;
@@ -278,6 +279,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       mood: l.session.mood,
       active: !!l.pty,
       current: l === lanes.current,
+      provider: l.session.provider,
     }));
     announce(list);
     for (const view of [active, preview]) {
@@ -305,6 +307,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         count: session.count,
         goal: session.memory.goal,
         finished: session.memory.finished,
+        provider: session.provider,
         contract: session.memory.contract,
         ...view.details(),
         build: view.build,
@@ -776,12 +779,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     // lane there, or selecting an idle lane that already has it), mark it
     // chosen, and put the goal into that folder's composer. A folder whose
     // lane is running gets this lane too: lanes may share a folder.
-    project(root: string, goal: string) {
+    project(root: string, goal: string, provider: Provider) {
+      const before = scope();
       const open = lanes.find(root);
       if (open && !open.pty) lanes.select(open.id);
       else lanes.move(root);
       choose(root);
-      if (goal.trim()) drafts.write(scope(), goal);
+      if (goal.trim()) drafts.write(scope(), goal, provider);
+      else drafts.carry(before, scope());
       replay();
     },
     // Picking a lane, from the sidebar or a notification, shows its work.
@@ -854,9 +859,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       epoch++;
     },
     // A new goal starts in the shown lane.
-    begin(goal: string, agreed: Contract, workspace?: Workspace) {
+    begin(
+      goal: string,
+      agreed: Contract,
+      workspace?: Workspace,
+      provider?: Provider,
+    ) {
       const before = scope();
-      current().session.memory.start(goal, agreed, workspace);
+      current().session.memory.start(goal, agreed, workspace, provider);
       drafts.started(before, scope());
       choose(current().root);
     },

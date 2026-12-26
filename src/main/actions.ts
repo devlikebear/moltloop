@@ -1,12 +1,19 @@
 import { clipboard, dialog, type BrowserWindow } from "electron";
 import { existsSync, realpathSync } from "node:fs";
-import { binary, MISSING } from "./claude";
+import { agentOf } from "./provider";
 import { repairable, unusedTag } from "./publish";
 import { approval, external, prepare } from "./finish";
 import type { Host } from "./index";
-import { validateRemote, contract, type ActName } from "../shared";
+import {
+  validateRemote,
+  contract,
+  providerOf,
+  type ActName,
+  type Provider,
+} from "../shared";
 // What the person asked for. raw: the text as typed; text: with its attached
-// files; extra: the agreed terms of a new goal.
+// files; extra: the agreed terms of a new goal, and the CLI to
+// run it with.
 export type Request = { raw: string; text: string; extra?: unknown };
 export type Tools = {
   host: Host;
@@ -112,7 +119,7 @@ export function actions(tools: Tools): Partial<Record<ActName, Handler>> {
   };
 }
 // Start a new goal, or resume the last one. Everything that can fail before
-// Claude starts runs first, so a failed start keeps the previous goal and the
+// the CLI starts runs first, so a failed start keeps the previous goal and the
 // composer; it never ends without a session or a reason on screen.
 async function run(
   { host, win, remember, busy, starting }: Tools,
@@ -128,6 +135,14 @@ async function run(
     // No goal starts without agreed completion conditions.
     const agreed = contract(extra);
     const goal = resume ? "" : text.trim();
+    // A resumed goal keeps what ran it unless the person picked another.
+    const picked = (extra as { provider?: unknown } | undefined)?.provider;
+    const provider: Provider =
+      resume && picked === undefined ? memory.provider : providerOf(picked);
+    const agent = agentOf(provider);
+    // Before a worktree is made or the composer is emptied. Never another CLI
+    // in its place.
+    if (goal && !agent.binary()) throw Error(agent.missing);
     if (goal && !agreed.criteria.length)
       throw Error("완료 조건을 하나 이상 정한 뒤 시작하세요");
     // Pushing, merging and releasing change the remote: the person ticks
@@ -172,7 +187,7 @@ async function run(
           )
         : undefined;
       if (workspace?.repo) workspace.approval = approval(workspace, agreed);
-      host.begin(goal, agreed, workspace);
+      host.begin(goal, agreed, workspace, provider);
       remember(root, raw);
     }
     if (resume && external(memory.contract.finish)) {
@@ -205,7 +220,8 @@ async function run(
       );
     if (!memory.goal)
       throw Error("이어서 실행할 목표가 없습니다. 새 목표를 시작하세요");
-    if (!binary()) throw Error(MISSING);
+    if (!agent.binary()) throw Error(agent.missing);
+    memory.use(provider);
     host.resetTerminal();
     await session.open(where ?? root, resume);
   } finally {

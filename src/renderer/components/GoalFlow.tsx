@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { finishPolicy, stripAttached } from "../../shared";
+import { finishPolicy, SHORT, stripAttached } from "../../shared";
 import type { Goal } from "../hooks/useGoal";
 import { plan, type Sentence } from "../markdown";
 import { Icon } from "./Icon";
@@ -50,12 +50,12 @@ export function GoalFlow({ goal }: { goal: string }) {
     </figure>
   );
 }
-// What happens once the goal starts, as a chain: Claude works, Moltloop
+// What happens once the goal starts, as a chain: the CLI works, Moltloop
 // runs the checks, every condition needs evidence, then the wrap-up.
 export function Pipeline({ g }: { g: Goal }) {
   const { checks, criteria, finish } = g.terms;
   const nodes: { icon: IconName; text: string; off?: boolean }[] = [
-    { icon: "spark", text: "Claude 작업" },
+    { icon: "spark", text: SHORT[g.provider] + " 작업" },
     checks.length
       ? { icon: "play", text: `검증 명령 ${checks.length}개 통과` }
       : { icon: "play", text: "검증 명령 없음", off: true },
