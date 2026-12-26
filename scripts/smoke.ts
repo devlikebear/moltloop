@@ -2,6 +2,8 @@ import type { Page } from "playwright";
 import {
   mkdtempSync,
   writeFileSync,
+  renameSync,
+  symlinkSync,
   readFileSync,
   mkdirSync,
   existsSync,
@@ -1061,6 +1063,10 @@ const fs=require('node:fs'),{execSync}=require('node:child_process')
 const args=process.argv.slice(2),out=process.env.MOLT_SMOKE_OUT
 if(args[0]==='exec'){
  if(args[args.indexOf('--sandbox')+1]!=='read-only')process.exit(2)
+ const mode=fs.existsSync(out+'/mode')?fs.readFileSync(out+'/mode','utf8'):''
+ if(mode==='hang')return setInterval(()=>{},1000)
+ if(mode==='fail'){console.log(JSON.stringify({type:'turn.failed',error:{message:'smoke outage'}}));process.exit(1)}
+ if(mode==='bad'){for(const e of [{type:'item.completed',item:{type:'agent_message',text:'not json'}},{type:'turn.completed'}])console.log(JSON.stringify(e));return}
  let input='';process.stdin.setEncoding('utf8').on('data',s=>input+=s).on('end',()=>{
   const match=input.startsWith('Pick the project folder')
   fs.writeFileSync(out+(match?'/match.txt':'/refine.txt'),input)
@@ -1108,6 +1114,8 @@ process.stdin.on('data',chunk=>{
   git("add", ".");
   git("commit", "-qm", "init");
   const read = (name: string) => readFileSync(join(out, name), "utf8");
+  // Only the stand-ins are found: node beside them, no login shell folders.
+  symlinkSync(process.execPath, join(bin, "node"));
   for (const first of [true, false]) {
     const app = await launch({
       cwd: project,
@@ -1115,7 +1123,9 @@ process.stdin.on('data',chunk=>{
       env: {
         ...process.env,
         MOLTLOOP_HOME: state,
-        PATH: bin + ":" + process.env.PATH,
+        HOME: state,
+        SHELL: "/bin/sh",
+        PATH: bin + ":/usr/bin:/bin",
         MOLT_SMOKE_OUT: out,
       },
     });
@@ -1151,6 +1161,27 @@ process.stdin.on('data',chunk=>{
       );
       assert.match(read("match.txt"), /codex topic$/);
       await p.getByRole("button", { name: "취소", exact: true }).click();
+      // Each way a request can end badly, with what is on screen kept.
+      const problem = async (text: RegExp) => {
+        await p.locator(".notice", { hasText: text }).waitFor();
+        await p.getByRole("button", { name: "알림 닫기" }).click();
+      };
+      const BAD = [
+        ["fail", /Codex 실행 실패.*smoke outage/],
+        ["bad", /Codex 응답 형식이 올바르지 않습니다/],
+      ] as const;
+      const mode = (value: string) => writeFileSync(join(out, "mode"), value);
+      await p.getByRole("button", { name: "바꾸기" }).click();
+      for (const [name, text] of BAD) {
+        mode(name);
+        await p.getByRole("button", { name: "Codex 추천" }).click();
+        await problem(text);
+        assert.equal(
+          await p.getByLabel("어떤 작업인가요?").inputValue(),
+          "codex topic",
+        );
+      }
+      mode("");
       const goal = p.locator(".composer textarea");
       const terms = p.locator(".contract textarea");
       await goal.fill("codex idea");
@@ -1174,8 +1205,40 @@ process.stdin.on('data',chunk=>{
       await codex.check();
       await filled();
       await p.getByText(/Codex에는 적용되지 않습니다/).waitFor();
-      await p.getByPlaceholder(/답변하거나/).fill("yes");
-      await p.getByPlaceholder(/답변하거나/).press("Enter");
+      const reply = p.getByPlaceholder(/답변하거나/);
+      await reply.fill("yes");
+      for (const [name, text] of [
+        ...BAD,
+        ["hang", /구체화를 취소했습니다/],
+      ] as const) {
+        mode(name);
+        await reply.press("Enter");
+        if (name === "hang")
+          await p.locator(".refine .thinking button").click();
+        await problem(text);
+        await filled();
+        assert.equal(await reply.inputValue(), "yes");
+      }
+      mode("");
+      // Without Codex: how to install it, nothing lost, nothing else run.
+      const outside = ["/opt/homebrew/bin", "/usr/local/bin"];
+      if (outside.some((path) => existsSync(join(path, "codex"))))
+        console.log("SKIP missing codex: one is installed for all users");
+      else {
+        renameSync(join(bin, "codex"), join(bin, "gone"));
+        await toHome(p);
+        await toWork(p);
+        await p
+          .locator(".notice", { hasText: /Codex 설치가 필요합니다/ })
+          .waitFor();
+        await p.getByText("Codex를 먼저 설치하세요").waitFor();
+        await filled();
+        await p.screenshot({ path: join(dir, "codex-missing.png") });
+        renameSync(join(bin, "gone"), join(bin, "codex"));
+        await toHome(p);
+        await toWork(p);
+      }
+      await reply.press("Enter");
       await p.getByText(/목표와 조건이 준비됐습니다/).waitFor();
       assert.equal(await terms.nth(2).inputValue(), "Bash(npm i x)");
       await p.screenshot({ path: join(dir, "codex-refine.png") });
@@ -1221,8 +1284,9 @@ process.stdin.on('data',chunk=>{
       await p.getByRole("button", { name: /대기열/ }).click();
       await p
         .locator(".goalbar")
-        .getByText(/완료 보고 · 미검증$/)
+        .getByText(/완료 보고 · 미검증/)
         .waitFor();
+      assert.doesNotMatch(await p.locator(".goalbar").innerText(), /추천/);
       assert.equal(read("typed.txt"), "logged in\t");
       await p.getByRole("button", { name: "종료", exact: true }).click();
       await p.locator("article.last").waitFor();
