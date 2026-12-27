@@ -35,11 +35,12 @@ import {
 import {
   choose as pickCandidate,
   clean,
-  contains,
-  latest,
+  backlog,
+  outstanding,
+  results,
+  historyNotice,
   missing,
   nothing,
-  pull,
   readOwn,
   synced,
   title,
@@ -169,6 +170,20 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     own = { ...readOwn(store), ...change };
     writeOwn(store, own);
   }
+  function rememberResult(result: Origin) {
+    save({ pending: undefined, backlog: backlog(readOwn(store), result) });
+  }
+  // Remove only results checked against this version. A different lane can
+  // finish while Git or the candidate's tests are running.
+  function retire(commits: (string | undefined)[]) {
+    if (!commits.length) return;
+    save({
+      pending: undefined,
+      backlog: backlog(readOwn(store)).filter(
+        (item) => !commits.includes(item.commit),
+      ),
+    });
+  }
   let autoCheck = saved?.autoCheck ?? own.auto ?? true;
   // Where each open version came from.
   const records = saved?.records ?? new Map<View, Applied>();
@@ -245,7 +260,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
           // Remembered until it is in use, so that a failed or skipped check
           // can be repeated by hand.
           if (mine && done && from.commit) {
-            save({ pending: from });
+            rememberResult(from);
             if (!autoCheck)
               info =
                 "자동 검증이 꺼져 있어 자가개선 결과(" +
@@ -551,7 +566,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     const stale = active;
     // Still there to be checked again by hand, never by itself.
     const record = records.get(active);
-    if (record?.commit) save({ pending: from(record) });
+    if (record?.commit) rememberResult(from(record));
     const recovered = transfer(previous);
     router.bind(recovered);
     recovered.restored(reason);
@@ -598,7 +613,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       }
       clearTimeout(timer);
       evidence("candidate-ready");
-      if (!candidate?.auto || !autoCheck) return offer();
+      if (lost || !candidate?.auto || !autoCheck) return offer();
       phase = "waiting";
       label = "검증 통과 · 모든 작업이 멈추면 자동으로 적용합니다";
       refresh();
@@ -630,13 +645,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   });
   // The version in use, or ready to install, is the latest result now.
   function settled() {
-    const { install, pending } = readOwn(store);
+    const { install } = readOwn(store);
     const commit = records.get(active)?.commit;
     if (install && install.from !== active.build) {
       void discard(install.dir).catch(() => {});
       save({ install: undefined });
     }
-    if (pending && pending.commit === commit) save({ pending: undefined });
+    if (commit) retire([commit]);
   }
   // The person asks for a new version: the folder's changes first, then a
   // finished goal's result that is not in use yet.
@@ -656,18 +671,40 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       source !== install?.build
     )
       return check({ finish: "off", auto: false });
-    if (own.pending?.commit) {
-      const base = applied?.commit ?? (await clean(root));
-      if (base && (await contains(root, own.pending.commit, base)))
-        save({ pending: undefined });
-      else return check({ ...own.pending, auto: false });
-    }
     if (install) {
       info = "검증한 새 버전이 준비돼 있습니다. 설치하고 다시 시작을 누르세요";
       return;
     }
-    const result = latest(store, root);
-    info = nothing(result, await pull(root, result));
+    const pending = backlog(own);
+    const base =
+      applied?.commit ??
+      applied?.sourceCommit ??
+      (source === active.build ? await clean(root) : undefined);
+    const remaining = await outstanding(root, pending, base);
+    if (router.host.identity !== identity || locked() || phase === "waiting")
+      return;
+    retire(
+      pending
+        .filter((item) => !remaining.includes(item))
+        .map((item) => item.commit),
+    );
+    let retry = remaining.at(-1);
+    if (remaining.length > 1) {
+      const choices = remaining.reverse();
+      const { response } = await dialog.showMessageBox(active.win, {
+        message: "검증할 자가개선 결과를 선택하세요",
+        detail:
+          "선택한 커밋을 별도로 검증합니다. 다른 결과는 현재 버전에 포함될 때까지 보관합니다.",
+        buttons: ["취소", ...choices.map(title)],
+        cancelId: 0,
+        defaultId: 0,
+      });
+      if (!response || router.host.identity !== identity || locked()) return;
+      retry = choices[response - 1];
+    }
+    if (retry) return check({ ...retry, auto: false });
+    const notice = await historyNotice(root, results(store, root), base);
+    if (router.host.identity === identity && !locked()) info = notice;
   }
   // Link the source folder's packages, or install the candidate's own when
   // it needs others.
@@ -768,14 +805,29 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
           "시작 코드, 훅, 의존성 또는 빌드 설정 변경은 전체 재실행이 필요합니다",
         );
       const applied = records.get(active);
-      const loss = applied ? await missing(root, applied, next) : "";
+      const base = await clean(root);
+      const current =
+        applied ??
+        (base && folder === source
+          ? { finish: "off" as const, build: source, commit: base }
+          : undefined);
+      const loss = current ? await missing(root, current, next) : "";
+      const pending = backlog(readOwn(store));
+      // An earlier check need not include goals that finished after it.
+      const position = pending.findIndex((item) => item.commit === next.commit);
+      const earlier =
+        !next.auto || position < 0 ? pending : pending.slice(0, position);
+      const omitted = await outstanding(root, earlier, next.commit ?? base);
       // Cancelled meanwhile: the state may belong to another check.
       job.signal.throwIfAborted();
-      lost = loss;
+      lost = [loss, ...omitted.map((item) => title(item) + "의 변경")]
+        .filter(Boolean)
+        .join(", ");
       const record: Applied = {
         ...from(next),
         build: target,
         source: folder,
+        sourceCommit: next.commit ? undefined : base,
         missing: lost,
       };
       refresh();
@@ -800,7 +852,6 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         if (old && old.dir !== dir) await discard(old.dir);
         save({
           install: { ...record, from: active.build, dir, app },
-          pending: undefined,
         });
         rest();
         label = "검증·패키징 통과 · 설치하려면 다시 시작해야 합니다";

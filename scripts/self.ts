@@ -248,6 +248,9 @@ try {
   next = opened();
   await compose(q, "improve locally", "local");
   const r = await next;
+  await q.getByText(/검증 중인 새 버전에는 PR #7/).waitFor();
+  await build(q, id);
+  await btn(q, "적용 후 이어가기").click();
   await r.getByText("사용 창 검증 대기").waitFor();
   const local = await contentId(project, "main");
   await build(r, local);
@@ -279,6 +282,8 @@ try {
   next = opened();
   await say(q, "edit the folder");
   const o = await next;
+  await q.getByText(/검증 중인 새 버전에는 PR #7/).waitFor();
+  await btn(q, "적용 후 이어가기").click();
   await o.getByText("사용 창 검증 대기").waitFor();
   await btn(o, "기억 보기 폴더").waitFor();
   await build(o, fingerprint(project));

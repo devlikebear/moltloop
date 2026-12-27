@@ -15,6 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   choose,
+  backlog,
+  historyNotice,
+  outstanding,
+  results,
   contains,
   latest,
   missing,
@@ -91,7 +95,8 @@ async function finished(finish: Finish) {
   const ws =
     finish === "off" ? undefined : await prepare(root, 1, "goal", finish);
   if (ws?.repo) ws.approval = approval(ws, agreed);
-  const m = new Memory(dir(), root);
+  const store = dir();
+  const m = new Memory(store, root);
   m.start("goal", agreed, ws);
   const s = new Session(
     m,
@@ -118,7 +123,7 @@ async function finished(finish: Finish) {
     setTimeout(() => reject(Error(s.status + " " + s.reason)), 15000).unref();
     void s.hook({ event: "Stop", last: "DONE: improved" });
   });
-  return { state, root, ws, head, build, result: result!, m };
+  return { state, root, ws, head, build, result: result!, m, store };
 }
 const facts = {
   autoCheck: true,
@@ -256,6 +261,7 @@ test("the goal finished last tells whether its pull request matters", () => {
   m.start("merged here", undefined, {} as never);
   m.finish("완료 · 로컬 병합");
   expect(latest(store, "/source")?.pr).toBeUndefined();
+  expect(results(store, "/source").map((r) => r.pr)).toEqual([26, undefined]);
 });
 test("nothing to switch to is explained, with a pull request not merged yet", () => {
   expect(nothing()).toBe("새로 바뀐 것이 없습니다 · 이미 같은 버전입니다");
@@ -306,4 +312,50 @@ test("installed packages are compared with the candidate's lock file", () => {
     lock("1.0.0", { "node_modules/b": { version: "1.0.0" } }),
   );
   expect(synced(root, join(root, "node_modules"))).toBe(false);
+});
+
+test("a later local result preserves older pending PRs across restarts until included", async () => {
+  const { root } = source();
+  const store = dir();
+  git(root, "switch", "-qc", "work");
+  const first = { ...pr, commit: commit(root, "src/a.ts", "pr\n") };
+  git(root, "switch", "-q", "main");
+  const second = {
+    finish: "local",
+    commit: commit(root, "src/b.ts", "local\n"),
+  } as const;
+  writeOwn(store, { pending: first });
+  writeOwn(store, { backlog: backlog(readOwn(store), second) });
+  const all = backlog(readOwn(store), second);
+  expect(all).toEqual([first, second]);
+  expect(await outstanding(root, all, second.commit)).toEqual([first]);
+  expect(await outstanding(root, all, first.commit)).toEqual([second]);
+  git(root, "merge", "--no-edit", "work");
+  expect(await outstanding(root, all, git(root, "rev-parse", "HEAD"))).toEqual(
+    [],
+  );
+});
+
+test("manual check reports an older unmerged PR even after a local finish", async () => {
+  const { root, result, m, store } = await finished("pr");
+  const base = git(root, "rev-parse", "HEAD");
+  m.start("merged here", undefined, {} as never);
+  m.finish("완료 · 로컬 병합");
+  const history = results(store, root);
+  expect(history.at(-1)?.finish).toBe("local");
+  expect(await historyNotice(root, history, base)).toContain("PR #7");
+  expect(await historyNotice(root, history, result.commit)).toBe(nothing());
+});
+test("a clean folder build keeps its original base after the checkout switches branches", async () => {
+  const { root } = source();
+  git(root, "switch", "-qc", "work");
+  const prior = commit(root, "src/a.ts", "improved\n");
+  git(root, "switch", "-q", "main");
+  expect(
+    await missing(
+      root,
+      { finish: "off", build: "x", sourceCommit: prior },
+      { finish: "off" },
+    ),
+  ).toContain("소스 폴더");
 });

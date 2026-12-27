@@ -27,6 +27,8 @@ export type Applied = Origin & {
   // The source folder's content when this version was applied. While it stays
   // the same, the folder has nothing newer to offer.
   source?: string;
+  // Git base of a clean folder snapshot at validation time.
+  sourceCommit?: string;
   // What the version before had and this one lacks, for the person.
   missing?: string;
 };
@@ -42,8 +44,9 @@ export type Install = Origin & {
 // Kept across restarts.
 export type Own = {
   applied?: Applied;
-  // The latest finished goal whose result is not in use yet.
+  // Legacy single-result state. Fold it into the list on the next write.
   pending?: Origin;
+  backlog?: Origin[];
   // The folder content checked last.
   attempt?: string;
   install?: Install;
@@ -117,41 +120,95 @@ export async function clean(root: string) {
     return undefined;
   }
 }
-// The result of the goal with a wrap-up policy that finished last on this
-// source, from its histories, so that goals finished under earlier versions
-// count too.
-export function latest(store: string, root: string): Origin | undefined {
-  let time = "";
-  let found: Origin | undefined;
+// Preserve completion order across lanes, including tasks before a local merge.
+export function results(store: string, root: string): Origin[] {
+  const found: { time: string; origin: Origin }[] = [];
   for (let slot = 0; slot < MAX_SLOT; slot++) {
     const path = historyFile(store, root, slot);
     if (!existsSync(path)) continue;
     const { rows } = parseHistory(readFileSync(path, "utf8"));
-    const tasks = new Set(
-      rows.filter((r) => r.kind === "workspace").map((r) => r.task),
-    );
-    const end = rows.findLast(
-      (r) => r.kind === "finished" && tasks.has(r.task),
-    );
-    if (!end || end.time <= time) continue;
-    time = end.time;
-    const text = (kind: string) =>
-      rows.findLast((r) => r.task === end.task && r.kind === kind)?.text;
-    found = { finish: "local" };
-    try {
-      const { state }: { state: Publication } = JSON.parse(
-        text("publication")!,
-      );
-      const { repo }: Workspace = JSON.parse(text("workspace")!);
-      found = {
-        finish: "pr",
-        commit: state.merge ?? state.head,
-        pr: state.number,
-        repo,
-      };
-    } catch {}
+    const work = new Map<number, string>();
+    const publications = new Map<number, string>();
+    const ends = new Map<number, string>();
+    for (const { task, kind, text, time } of rows) {
+      if (kind === "workspace") work.set(task, text);
+      if (kind === "publication") publications.set(task, text);
+      if (kind === "finished") ends.set(task, time);
+      if (kind === "instruction") ends.delete(task);
+    }
+    for (const [task, time] of ends) {
+      if (!work.has(task)) continue;
+      let origin: Origin = { finish: "local" };
+      try {
+        const { state }: { state: Publication } = JSON.parse(
+          publications.get(task)!,
+        );
+        const { repo }: Workspace = JSON.parse(work.get(task)!);
+        origin = {
+          finish: "pr",
+          commit: state.merge ?? state.head,
+          pr: state.number,
+          repo,
+        };
+      } catch {}
+      found.push({ time, origin });
+    }
   }
-  return found;
+  return found
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .map((r) => r.origin);
+}
+export function latest(store: string, root: string) {
+  return results(store, root).at(-1);
+}
+export function backlog(own: Own, add?: Origin): Origin[] {
+  const items = new Map<string, Origin>();
+  for (const item of [
+    ...(Array.isArray(own.backlog) ? own.backlog : []),
+    own.pending,
+    add,
+  ])
+    if (item?.commit) items.set(item.commit, item);
+  return [...items.values()];
+}
+export async function outstanding(
+  root: string,
+  items: Origin[],
+  base?: string,
+) {
+  if (!base) return items;
+  const remaining: Origin[] = [];
+  for (const item of items)
+    if (item.commit && !(await contains(root, item.commit, base)))
+      remaining.push(item);
+  return remaining;
+}
+// Historical PRs are advisory only. Never run code recovered from a log.
+export async function historyNotice(
+  root: string,
+  history: Origin[],
+  base?: string,
+) {
+  const prs = history.filter(
+    (r) => r.pr && r.repo && r.commit && /^[a-f0-9]{40}$/.test(r.commit),
+  );
+  const absent = await outstanding(root, prs, base);
+  const notes: string[] = [];
+  for (const item of absent) {
+    const state = await pull(root, item);
+    if (state?.state === "CLOSED") continue;
+    if (state?.merge && base && (await contains(root, state.merge, base)))
+      continue;
+    notes.push(title(item) + (state ? "" : " (GitHub 상태 미확인)"));
+  }
+  if (notes.length)
+    return (
+      "이전 자가개선 결과의 포함 여부를 확인하세요 · " +
+      notes.join(", ") +
+      " · 필요한 변경을 소스에 통합한 뒤 다시 검증하세요"
+    );
+  const last = history.at(-1);
+  return nothing(last, await pull(root, last));
 }
 export type Pull = { state: string; merge?: string };
 // The pull request of a result as GitHub has it now, or undefined when it
@@ -194,7 +251,7 @@ export async function missing(root: string, applied: Applied, next: Origin) {
   if (!target) return applied.commit ? title(applied) + "의 변경" : "";
   // A version from the folder may have held uncommitted changes. They are in
   // a commit only once the folder is clean again.
-  const had = applied.commit ?? (await clean(root));
+  const had = applied.commit ?? applied.sourceCommit ?? (await clean(root));
   if (had) {
     if (await contains(root, had, target)) return "";
     const merge = (await pull(root, applied))?.merge;
