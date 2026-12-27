@@ -29,15 +29,22 @@ function App() {
   const [tab, show] = useState<Tab>("");
   const [narrow, hide] = useState(() => !!localStorage.getItem(SIDEBAR));
   useEffect(() => {
-    const off = listen("state", (next) =>
+    const off = listen("state", (state) => {
+      // Until activation the preview receives state from the previous manager,
+      // which may predate epics. Normalize before mounting any screen.
+      const next = {
+        ...state,
+        epic: state.epic ?? "",
+        epics: state.epics ?? [],
+      };
       // A later state of the same mount carries no replay: keep it for the
       // terminal, which may not be mounted yet.
       set((old) =>
         old?.epoch === next.epoch && next.replay === undefined
           ? { ...next, replay: old.replay }
           : next,
-      ),
-    );
+      );
+    });
     invoke("init");
     return off;
   }, []);
