@@ -39,6 +39,29 @@ hook('Stop',{last_assistant_message:'BLOCKED: needs new build'})
 `,
   { mode: 0o755 },
 );
+// The parallel lane runs with Codex, to show that a swap keeps its provider.
+writeFileSync(
+  join(bin, "codex"),
+  `#!/usr/bin/env node
+const fs=require('node:fs')
+const hooks={}
+for(const a of process.argv){const m=a.match(/^hooks\\.(\\w+)=.*?command=("(?:[^"\\\\]|\\\\.)*")/);if(m)hooks[m[1]]=JSON.parse(m[2])}
+function hook(name,fields={}){
+ return JSON.parse(require('node:child_process').execSync(hooks[name],{input:JSON.stringify({hook_event_name:name,...fields})}))
+}
+fs.appendFileSync('pids',String(process.pid)+'\\n')
+hook('SessionStart')
+hook('UserPromptSubmit',{prompt:'start'})
+process.stdin.setRawMode(true)
+process.stdin.on('data',chunk=>{
+ fs.appendFileSync('typed',chunk)
+ if(chunk.includes(13))hook('Stop',{last_assistant_message:'DONE: next instruction verified'})
+})
+console.log('CODEX '+process.pid)
+hook('Stop',{last_assistant_message:'BLOCKED: needs new build'})
+`,
+  { mode: 0o755 },
+);
 const instance = await launch({
   cwd: dir,
   args: [dir, "--user-data-dir=" + data],
@@ -167,6 +190,7 @@ try {
     .locator(".lane[data-current]", { hasText: /molt-version-\S+ 2/ })
     .waitFor();
   await move(parallel, "parallel");
+  await p.getByRole("radio", { name: /Codex/ }).check();
   await composer.fill("other task");
   await p.locator(".contract textarea").first().fill("other criterion");
   await p.getByText(/새 목표 시작/).click();
@@ -230,13 +254,20 @@ try {
   assert.equal(await q.locator(".lane[data-active]").count(), 2);
   await select(q, "parallel");
   assert.equal(await box(q).inputValue(), "other unsent draft");
+  await q.getByRole("group", { name: "Codex 명령" }).waitFor();
   await q.getByText(/즉시 전송/).click();
   await q
     .locator(".goalbar")
     .getByText(/완료 보고 · 미검증 v2/)
     .waitFor();
   assert.equal(readFileSync(join(parallel, "pids"), "utf8"), secondPid);
+  // Sent with Codex's key, not Claude Code's.
+  assert.match(
+    readFileSync(join(parallel, "typed"), "utf8"),
+    /other unsent draft\r$/,
+  );
   await select(q, "molt-version-");
+  await q.getByRole("group", { name: "Claude 명령" }).waitFor();
   assert.equal(await box(q).inputValue(), "continue test");
   assert.equal(await q.locator(".chips li").count(), 2);
   await btn(q, "동작 확인 완료").click();

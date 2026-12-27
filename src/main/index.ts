@@ -16,7 +16,13 @@ import { Memory } from "./memory";
 import { Session } from "./session";
 import { Lanes } from "./lanes";
 import { Projects } from "./projects";
-import { classify, parseDraftKey, Scanner, MAX_SLOT } from "./dashboard";
+import {
+  classify,
+  lastProvider,
+  parseDraftKey,
+  Scanner,
+  MAX_SLOT,
+} from "./dashboard";
 import { recent, remember, usable } from "./recent";
 import {
   snapshot,
@@ -64,6 +70,7 @@ import {
   type MenuCommand,
   type Mood,
   type Output,
+  type Provider,
 } from "../shared";
 import type * as Desktop from "./desktop";
 type View = ReturnType<typeof Desktop.open>;
@@ -316,6 +323,15 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   // The lane whose folder is this app's own source, if one is open.
   const ownLane = () => (origin ? lanes.find(origin) : undefined);
   const ownTask = () => ownLane()?.session;
+  // Read again only when the window starts a new composer (a new scope or
+  // epoch), not on every status change.
+  let used: { key: string; provider: Provider } | undefined;
+  function lastUsed() {
+    const key = scope() + epoch;
+    if (used?.key !== key)
+      used = { key, provider: lastProvider(store, current().root) };
+    return used.provider;
+  }
   const homeScope = () => {
     const lane = ownLane();
     return lane ? keyOf(lane) : "";
@@ -359,6 +375,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       mood: l.session.mood,
       active: !!l.pty,
       current: l === lanes.current,
+      provider: l.session.provider,
     }));
     announce(list);
     for (const view of [active, preview]) {
@@ -386,6 +403,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         count: session.count,
         goal: session.memory.goal,
         finished: session.memory.finished,
+        provider: session.provider,
+        lastProvider: lastUsed(),
         contract: session.memory.contract,
         ...view.details(),
         build: view.build,
@@ -564,7 +583,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     const before = scope();
     lanes.move(path);
     choose(path);
-    drafts.move(before, scope());
+    drafts.move(before, scope(), lastProvider(store, path));
     replay();
   }
   function init(win: BrowserWindow) {
@@ -1156,13 +1175,17 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     // A project was chosen for a goal: show its folder (moving the current
     // lane there, or selecting an idle lane that already has it), mark it
     // chosen, and put the goal into that folder's composer. A folder whose
-    // lane is running gets this lane too: lanes may share a folder.
-    project(root: string, goal: string) {
+    // lane is running gets this lane too: lanes may share a folder. picked:
+    // the provider the person chose, if any, over the folder's default.
+    project(root: string, goal: string, picked?: Provider) {
+      const before = scope();
       const open = lanes.find(root);
       if (open && !open.pty) lanes.select(open.id);
       else lanes.move(root);
       choose(root);
-      if (goal.trim()) drafts.write(scope(), goal);
+      if (goal.trim())
+        drafts.write(scope(), goal, lastProvider(store, root), picked);
+      else drafts.carry(before, scope());
       replay();
     },
     // Picking a lane, from the sidebar or a notification, shows its work.
@@ -1235,9 +1258,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       epoch++;
     },
     // A new goal starts in the shown lane.
-    begin(goal: string, agreed: Contract, workspace?: Workspace) {
+    begin(
+      goal: string,
+      agreed: Contract,
+      workspace?: Workspace,
+      provider?: Provider,
+    ) {
       const before = scope();
-      current().session.memory.start(goal, agreed, workspace);
+      current().session.memory.start(goal, agreed, workspace, provider);
       drafts.started(before, scope());
       choose(current().root);
     },

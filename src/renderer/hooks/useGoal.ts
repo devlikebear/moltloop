@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import {
+  PRODUCT,
   validTag,
   isRemoteFinish,
   type AppState,
+  type Provider,
   type Turn,
 } from "../../shared";
 import { lines, reason } from "../ui";
 import type { Form } from "./useForm";
 // The goal being prepared: what is still missing before it can start, one
-// refinement turn with Claude, and the start itself.
+// refinement turn with the chosen CLI, and the start itself.
 export function useGoal({
   s,
   f,
@@ -37,8 +39,10 @@ export function useGoal({
   const written = !!f.goal.trim() || f.goalFiles.list.length > 0;
   const idle = !s.busy && !pending && !thinking && !s.preview;
   // The one thing to do next and where, or "" when the goal can start.
-  const [missing, field] = !s.installed
-    ? ["Claude Code를 먼저 설치하세요"]
+  const { provider } = f;
+  const installed = s.installed[provider];
+  const [missing, field] = !installed
+    ? [PRODUCT[provider] + "를 먼저 설치하세요"]
     : !s.chosen
       ? ["프로젝트를 먼저 고르세요"]
       : !written
@@ -60,11 +64,11 @@ export function useGoal({
                       ".consent input",
                     ]
                   : [""];
-  const refinable = enabled && typeof window.loop.refine === "function";
+  const refinable =
+    enabled && installed && typeof window.loop.refine === "function";
   const canStart = idle && !missing;
-  const canRefine =
-    idle && refinable && s.installed && s.chosen && !!f.goal.trim();
-  // Claude answers with questions and a new goal draft, which replaces the
+  const canRefine = idle && refinable && s.chosen && !!f.goal.trim();
+  // The CLI answers with questions and a new goal draft, which replaces the
   // composer text so the person can edit or start it.
   async function ask(text: string) {
     if (thinking || pending || !refinable || !text.trim()) return;
@@ -79,13 +83,18 @@ export function useGoal({
         chat.length ? f.goal : "",
         f.goalFiles.list,
         chat.length ? terms : { criteria: [], checks: [], allow: [] },
+        provider,
       );
       f.patch({
-        chat: [...history, { role: "ai", text: r.reply, ready: r.ready }],
+        chat: [
+          ...history,
+          { role: "ai", text: r.reply, ready: r.ready, by: provider },
+        ],
         goal: r.goal,
         criteria: r.criteria.join("\n"),
         checks: r.checks.join("\n"),
-        allow: r.allow.join("\n"),
+        // Codex suggests none: keep the rules for a switch back to Claude.
+        ...(provider === "claude" && { allow: r.allow.join("\n") }),
         finish: r.finish,
       });
     } catch (e) {
@@ -96,7 +105,8 @@ export function useGoal({
       think(false);
     }
   }
-  async function start(mode: "start" | "resume") {
+  // by: what resumes a stopped goal; a new one starts with the form's choice.
+  async function start(mode: "start" | "resume", by?: Provider) {
     if (pending) return;
     lock(true);
     // Save what was typed before the goal leaves the composer.
@@ -108,13 +118,14 @@ export function useGoal({
         f.goal,
         fresh ? f.goalFiles.list : [],
         s.scope,
-        fresh ? { ...terms, consent: f.consent } : undefined,
+        fresh ? { ...terms, consent: f.consent, provider } : { provider: by },
       )
       .catch((e) => report(reason(e)));
     lock(false);
   }
   return {
     terms,
+    provider,
     agreed,
     missing,
     field,

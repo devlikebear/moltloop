@@ -2,8 +2,12 @@ import { useEffect, useRef, type RefObject } from "react";
 import {
   finishPolicy,
   LIMIT,
+  PRODUCT,
+  providerOf,
+  SHORT,
   stripAttached,
   type AppState,
+  type Provider,
 } from "../../shared";
 import type { Form } from "../hooks/useForm";
 import type { Goal } from "../hooks/useGoal";
@@ -11,16 +15,22 @@ import { useTerminal } from "../hooks/useTerminal";
 import { enter, type Act } from "../ui";
 import { Chips } from "./Chips";
 import { Icon, MoodMark } from "./Icon";
-const COMMANDS = {
-  model: "모델",
-  effort: "추론 강도",
-  config: "설정",
-  chrome: "브라우저",
-  mcp: "컴퓨터 · MCP",
+// Each CLI's own commands. Codex picks the model and the effort in one menu
+// and has no counterpart for the others.
+const COMMANDS: Record<Provider, Record<string, string>> = {
+  claude: {
+    model: "모델",
+    effort: "추론 강도",
+    config: "설정",
+    chrome: "브라우저",
+    mcp: "컴퓨터 · MCP",
+  },
+  codex: { model: "모델 · 추론 강도", mcp: "MCP" },
 };
 // The goal being worked on, its state, and the controls of the run.
 export function GoalBar({ s, act }: { s: AppState; act: Act }) {
   const { criteria, checks, allow, finish } = s.contract;
+  const provider = providerOf(s.provider);
   const agreed = `완료 조건 ${criteria.length} · 검증 명령 ${checks.length}`;
   const terms = useRef<HTMLDetailsElement>(null);
   // The agreed terms float over the terminal: anything else closes them.
@@ -48,6 +58,7 @@ export function GoalBar({ s, act }: { s: AppState; act: Act }) {
       <div>
         <strong title={stripAttached(s.goal)}>{stripAttached(s.goal)}</strong>
         <small className="status" role="status" data-mood={s.mood}>
+          {provider === "codex" && PRODUCT.codex + " · "}
           {s.status}
         </small>
       </div>
@@ -69,7 +80,12 @@ export function GoalBar({ s, act }: { s: AppState; act: Act }) {
             {checks.map((c, i) => (
               <code key={i}>{c}</code>
             ))}
-            {allow.length > 0 && <h3>사전 허용 명령</h3>}
+            {allow.length > 0 && (
+              <h3>
+                사전 허용 명령
+                {provider === "codex" && " · Codex에는 적용되지 않음"}
+              </h3>
+            )}
             {allow.map((c, i) => (
               <code key={i}>{c}</code>
             ))}
@@ -128,6 +144,8 @@ export function Work({
   prompt: RefObject<HTMLInputElement | null>;
 }) {
   const { message, promptFiles } = f;
+  const provider = providerOf(s.provider);
+  const codex = provider === "codex";
   const { pending, lock } = g;
   const { box, focus } = useTerminal(s);
   const empty = !message.trim() && !promptFiles.list.length;
@@ -173,8 +191,12 @@ export function Work({
           >
             <Icon name="clip" />
           </button>
-          <span className="commands" role="group" aria-label="Claude 명령">
-            {Object.entries(COMMANDS).map(([cmd, label]) => (
+          <span
+            className="commands"
+            role="group"
+            aria-label={SHORT[provider] + " 명령"}
+          >
+            {Object.entries(COMMANDS[provider]).map(([cmd, label]) => (
               <button
                 key={cmd}
                 className="quiet small"
@@ -191,11 +213,16 @@ export function Work({
           </span>
           <button
             className="quiet small"
-            aria-pressed={s.suggest}
-            title="검증을 마친 응답 뒤에 Claude Code가 추천한 다음 프롬프트를 자동으로 입력합니다. 터미널에 직접 입력하면 취소됩니다"
+            aria-pressed={s.suggest && !codex}
+            disabled={codex}
+            title={
+              codex
+                ? "Codex는 다음 프롬프트를 추천하지 않아 쓸 수 없습니다"
+                : "검증을 마친 응답 뒤에 Claude Code가 추천한 다음 프롬프트를 자동으로 입력합니다. 터미널에 직접 입력하면 취소됩니다"
+            }
             onClick={() => act("suggest")}
           >
-            추천 자동 입력 {s.suggest ? "켬" : "끔"}
+            추천 자동 입력 {codex ? "· Codex 미지원" : s.suggest ? "켬" : "끔"}
           </button>
           <button
             className="small"
@@ -207,7 +234,11 @@ export function Work({
           </button>
           <button
             className="primary small"
-            title="지금 하는 일에 바로 끼워 넣습니다"
+            title={
+              codex
+                ? "지금 하는 일의 다음 도구 호출 뒤에 끼워 넣습니다"
+                : "지금 하는 일에 바로 끼워 넣습니다"
+            }
             disabled={off}
             onClick={() => send(true)}
           >

@@ -1,4 +1,4 @@
-import type { AppState, LaneSummary } from "../../shared";
+import { PRODUCT, type AppState, type LaneSummary } from "../../shared";
 import { name, type Act } from "../ui";
 import { Icon, Logo, MoodMark } from "./Icon";
 import type { Tab } from "./Drawer";
@@ -44,7 +44,7 @@ export function Sidebar({
         title={
           held
             ? "버전 검증을 마친 뒤에 열 수 있습니다"
-            : "새 목표를 하나 더 열어 Claude Code를 동시에 실행합니다"
+            : "새 목표를 하나 더 열어 동시에 실행합니다"
         }
         disabled={held}
         onClick={() => act("lane-new")}
@@ -111,7 +111,10 @@ function Lane({
       >
         <MoodMark mood={l.mood} />
         <span className="title">{title || "새 목표"}</span>
-        <small className="folder">{folder}</small>
+        <small className="folder">
+          {folder}
+          {l.provider === "codex" && " · " + PRODUCT.codex}
+        </small>
         {l.mood !== "ready" && <small className="status">{l.status}</small>}
       </button>
       {closable && (

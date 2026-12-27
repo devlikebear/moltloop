@@ -1,14 +1,17 @@
 import { useEffect, useState } from "react";
-import type {
-  AppState,
-  ProjectChoice,
-  ProjectSuggestion,
-  ProjectSummary,
+import {
+  PRODUCT,
+  SHORT,
+  type AppState,
+  type ProjectChoice,
+  type ProjectSuggestion,
+  type ProjectSummary,
+  type Provider,
 } from "../../shared";
 import { enter, name, reason, tilde, type Act } from "../ui";
 import { Icon } from "./Icon";
 // Finding the project for a goal in the project step. Nothing is created or
-// switched until the person confirms: an existing project Claude suggested,
+// switched until the person confirms: an existing project that was suggested,
 // or a new project (a git folder under the projects base) with a name.
 export type Finding =
   | { phase: "finding" }
@@ -21,6 +24,8 @@ export function ProjectPicker({
   s,
   act,
   goal,
+  provider,
+  picked,
   finding,
   find,
   lead,
@@ -35,6 +40,9 @@ export function ProjectPicker({
   s: AppState;
   act: Act;
   goal: string;
+  provider: Provider;
+  // Chosen by the person, so it goes along to the project.
+  picked: boolean;
   finding: Finding | undefined;
   find: (
     f: Finding | undefined | ((old?: Finding) => Finding | undefined),
@@ -75,7 +83,10 @@ export function ProjectPicker({
     if (!topic.trim()) setTopic(text);
     find({ phase: "finding" });
     try {
-      const r = await window.loop.project("suggest", s.scope, text);
+      const r = await window.loop.project("suggest", s.scope, {
+        goal: text,
+        provider,
+      });
       find((f) =>
         f?.phase !== "finding"
           ? f
@@ -110,6 +121,7 @@ export function ProjectPicker({
       await window.loop.project("use", s.scope, {
         choice,
         goal: topic.trim() || goal.trim(),
+        provider: picked ? provider : undefined,
       });
       find(undefined);
     } catch (e) {
@@ -170,7 +182,7 @@ export function ProjectPicker({
                 <button
                   className={lead ? "primary" : undefined}
                   disabled={locked}
-                  title="Claude Code가 작업할 폴더를 고릅니다 ⌘O"
+                  title={PRODUCT[provider] + "가 작업할 폴더를 고릅니다 ⌘O"}
                   onClick={() => act("folder")}
                 >
                   <Icon name={lead ? "folder" : "plus"} />
@@ -188,8 +200,8 @@ export function ProjectPicker({
               }}
             >
               <label htmlFor="topic">
-                어디서 할지 모르겠다면 하려는 일을 적으세요. Claude가 맞는
-                프로젝트를 찾거나 새로 제안합니다.
+                어디서 할지 모르겠다면 하려는 일을 적으세요. {SHORT[provider]}가
+                맞는 프로젝트를 찾거나 새로 제안합니다.
               </label>
               <div className="row">
                 <input
@@ -203,10 +215,12 @@ export function ProjectPicker({
                 <button
                   type="submit"
                   disabled={
-                    locked || !s.installed || !(topic.trim() || goal.trim())
+                    locked ||
+                    !s.installed[provider] ||
+                    !(topic.trim() || goal.trim())
                   }
                 >
-                  <Icon name="spark" /> Claude 추천
+                  <Icon name="spark" /> {SHORT[provider]} 추천
                 </button>
                 <button
                   type="button"
@@ -223,7 +237,7 @@ export function ProjectPicker({
             <div className="decide" role="group" aria-label="프로젝트 확인">
               {finding.phase === "finding" && (
                 <p className="thinking" role="status">
-                  <span>Claude가 맞는 프로젝트를 찾고 있습니다</span>
+                  <span>{SHORT[provider]}가 맞는 프로젝트를 찾고 있습니다</span>
                 </p>
               )}
               {finding.phase === "confirm" && (

@@ -1,14 +1,17 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { ending, historyFile, parseHistory, type Entry } from "./memory";
 import {
   publicationText,
   stripAttached,
   written,
+  PRODUCT,
+  providerOf,
   type Board,
   type BoardItem,
   type BoardRecord,
   type Draft,
+  type Provider,
 } from "../shared";
 // The home dashboard is built only from data that already exists: each
 // folder/slot's history file (goal, finished and instruction rows), the
@@ -65,6 +68,23 @@ export function summarize(rows: Entry[]): TaskSummary[] {
     });
   }
   return out.sort((a, b) => a.task - b.task);
+}
+// What a folder's goals used last, over all of its lanes. A goal recorded
+// before there was a choice ran with Claude Code.
+export function lastProvider(dir: string, root: string): Provider {
+  let last: Provider = "claude",
+    time = "";
+  for (let slot = 0; slot < MAX_SLOT; slot++) {
+    const file = historyFile(dir, root, slot);
+    if (!existsSync(file)) continue;
+    const use = parseHistory(readFileSync(file, "utf8")).rows.findLast(
+      (r) => r.kind === "goal" || r.kind === "provider",
+    );
+    if (!use || use.time < time) continue;
+    time = use.time;
+    last = providerOf(use.kind === "provider" ? use.text : undefined);
+  }
+  return last;
 }
 // Draft keys are scopeKey(root, task, slot): [root, task] or [root, task, slot].
 export function parseDraftKey(key: string) {
@@ -276,7 +296,12 @@ export class Scanner {
         .map(({ time, kind, text }) => ({
           time,
           kind,
-          text: kind === "publication" ? publicationText(text) : text,
+          text:
+            kind === "publication"
+              ? publicationText(text)
+              : kind === "provider"
+                ? PRODUCT[providerOf(text)]
+                : text,
         })),
     } satisfies BoardRecord;
   }

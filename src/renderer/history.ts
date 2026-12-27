@@ -1,5 +1,7 @@
 import {
   finishPolicy,
+  PRODUCT,
+  providerOf,
   publicationText,
   stripAttached,
   type HistoryEntry,
@@ -17,6 +19,7 @@ const LABELS: Record<string, string> = {
   finished: "완료",
   contract: "조건",
   workspace: "작업 폴더",
+  provider: "실행 도구",
   state: "상태",
   tool: "도구",
 };
@@ -33,6 +36,7 @@ export type Chapter = { task: number; goal: string; items: Item[] };
 function words({ kind, text }: HistoryEntry) {
   if (kind === "goal" || kind === "instruction") return stripAttached(text);
   if (kind === "publication") return publicationText(text);
+  if (kind === "provider") return PRODUCT[providerOf(text)];
   if (kind !== "contract" && kind !== "workspace") return text;
   try {
     const value = JSON.parse(text);

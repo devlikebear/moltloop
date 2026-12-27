@@ -13,6 +13,7 @@ import type {
   ProjectList,
   ProjectSuggestion,
   ProjectSummary,
+  Provider,
   RefineResult,
   RefineTerms,
   Turn,
@@ -21,12 +22,13 @@ function project(action: "list", scope: string): Promise<ProjectList>;
 function project(
   action: "suggest",
   scope: string,
-  goal: string,
+  payload: { goal: string; provider: Provider },
 ): Promise<ProjectSuggestion>;
 function project(
   action: "use",
   scope: string,
-  payload: { choice: ProjectChoice; goal: string },
+  // provider: only one the person picked; without it the project's default.
+  payload: { choice: ProjectChoice; goal: string; provider?: Provider },
 ): Promise<ProjectSummary>;
 function project(action: string, scope: string, payload?: unknown) {
   return ipcRenderer.invoke("project", action, scope, payload);
@@ -70,8 +72,9 @@ const api = {
     draft: string,
     files: string[],
     terms: RefineTerms,
+    provider: Provider,
   ): Promise<RefineResult> =>
-    ipcRenderer.invoke("refine", scope, chat, draft, files, terms),
+    ipcRenderer.invoke("refine", scope, chat, draft, files, terms, provider),
   refineCancel: () => ipcRenderer.send("refine-cancel"),
   history: (scope: string): Promise<HistoryEntry[]> =>
     ipcRenderer.invoke("history", scope),

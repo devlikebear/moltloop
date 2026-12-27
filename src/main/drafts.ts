@@ -1,4 +1,4 @@
-import { written, type Draft } from "../shared";
+import { providerFor, written, type Draft, type Provider } from "../shared";
 import { readJSONSafe, writeJSON } from "./fs";
 const EMPTY: Draft = {
   goal: "",
@@ -7,7 +7,9 @@ const EMPTY: Draft = {
   goalFiles: [],
   promptFiles: [],
 };
+// A provider the person picked counts as content: it must survive a restart.
 const blank = (d: Draft) =>
+  !d.picked &&
   !written(d) &&
   !d.message?.trim() &&
   !d.note?.trim() &&
@@ -39,17 +41,38 @@ export class Drafts {
     delete this.all[key];
     this.save();
   }
-  // Put a goal into the composer, keeping the rest of its draft.
-  write(key: string, goal: string) {
-    this.set(key, { ...EMPTY, ...this.all[key], goal });
+  // Put a goal into the composer, keeping the rest of its draft. last: what
+  // the folder's goals used last, unless the person picked a provider.
+  write(key: string, goal: string, last?: Provider, picked?: Provider) {
+    const old = this.all[key];
+    this.set(key, {
+      ...EMPTY,
+      ...old,
+      goal,
+      ...(picked
+        ? { provider: picked, picked: true }
+        : { provider: providerFor(old, last) }),
+    });
   }
-  // The goal being written moves along to another folder.
-  move(from: string, to: string) {
+  // The goal being written moves along to another folder, whose default
+  // provider it takes unless one was picked or is already refining it. With
+  // nothing written yet, only a picked provider moves.
+  move(from: string, to: string, last?: Provider) {
     const draft = this.all[from];
-    if (from === to || !written(draft)) return;
-    this.all[to] = draft;
+    if (from === to || !draft) return;
+    if (!written(draft)) return this.carry(from, to);
+    this.all[to] =
+      last && !draft.picked && !draft.chat?.length
+        ? { ...draft, provider: last }
+        : draft;
     delete this.all[from];
     this.save();
+  }
+  // Only a picked provider goes along, never over a goal written there.
+  carry(from: string, to: string) {
+    const { provider, picked } = this.all[from] ?? {};
+    if (from === to || !picked || written(this.all[to])) return;
+    this.set(to, { ...EMPTY, ...this.all[to], provider, picked });
   }
   // The goal started under a new scope: its composer text is done with, but
   // an unsent instruction or note stays with the lane.
