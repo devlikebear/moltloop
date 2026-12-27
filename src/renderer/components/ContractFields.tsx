@@ -7,7 +7,7 @@ import {
   isRemoteFinish,
 } from "../../shared";
 import type { Form } from "../hooks/useForm";
-function Field({
+export function Field({
   label,
   hint,
   value,

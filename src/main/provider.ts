@@ -16,6 +16,9 @@ export type Launch = {
   socket: string;
   // Claude Code permission rules approved for the goal.
   allow: string[];
+  // Rules that are refused whatever else allows them. Claude Code only: in
+  // Codex's sandbox the network needs the person's approval.
+  deny?: string[];
   prompt: string;
   // The goal's worktree, when it has a wrap-up policy.
   workspace?: Workspace;
@@ -60,14 +63,22 @@ const CLAUDE_EVENTS = [
 // Settings for the Claude Code run: Moltloop's hooks, plus the permission
 // rules the person approved for the current goal. Narrow allow rules stay in
 // effect in auto mode and are resolved before its classifier.
-export function settings(command: string, allow: string[]) {
+export function settings(
+  command: string,
+  allow: string[],
+  deny: string[] = [],
+) {
   const hooks = Object.fromEntries(
     CLAUDE_EVENTS.map((name) => [
       name,
       [{ hooks: [{ type: "command", command, timeout: seconds(name) }] }],
     ]),
   );
-  return allow.length ? { hooks, permissions: { allow } } : { hooks };
+  const permissions = {
+    ...(allow.length && { allow }),
+    ...(deny.length && { deny }),
+  };
+  return Object.keys(permissions).length ? { hooks, permissions } : { hooks };
 }
 // Codex runs a hook only after the person trusted its exact command, so the
 // command is the same for every session and the paths come from the
@@ -112,7 +123,7 @@ const AGENTS: Record<Provider, Agent> = {
     binary: () => claude.binary(),
     missing: claude.MISSING,
     ask: claude.ask,
-    async launch({ hook, socket, allow, prompt, tuning }) {
+    async launch({ hook, socket, allow, deny, prompt, tuning }) {
       const command =
         "ELECTRON_RUN_AS_NODE=1 " +
         quote(process.execPath) +
@@ -123,7 +134,7 @@ const AGENTS: Record<Provider, Agent> = {
       return {
         args: [
           "--settings",
-          JSON.stringify(settings(command, allow)),
+          JSON.stringify(settings(command, allow, deny)),
           ...modelArgs("claude", tuning),
           "--",
           prompt,

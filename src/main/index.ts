@@ -56,7 +56,20 @@ import { bundle, discard, pack, replace, restart, settle } from "./install";
 import { Drafts } from "./drafts";
 import { Outbox, Scrollback } from "./scrollback";
 import { Notices } from "./notice";
+import { Epics, linkOf } from "./epics";
+import { epicPort } from "./epic-lanes";
+import { termsOf } from "./epic-ask";
+import { readJSONSafe, writeJSON } from "./fs";
+import { catalog } from "./codex";
+import {
+  approve,
+  type Epic,
+  type EpicDraft,
+  type EpicTerms,
+  type EpicView,
+} from "../epic";
 import { installMenu } from "./menu";
+import { agentOf } from "./provider";
 import type { Workspace } from "./finish";
 import { fingerprint } from "./build-id";
 import { locate } from "./origin";
@@ -99,6 +112,10 @@ type Transfer = {
   epoch: number;
   // The home dashboard was shown; absent from managers before it existed.
   dashboard?: boolean;
+  // The epics whose tasks run in the lanes handed over, and the one shown.
+  // Absent from managers before epics existed.
+  epics?: Epic[];
+  epic?: string;
   autoCheck: boolean;
   lastAttempt: string;
   source: string;
@@ -203,6 +220,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   // the screen the person was using; a manager from before the dashboard
   // only had the work screen.
   let dashboard = saved ? !!saved.dashboard : true;
+  // The epic on screen: its id, "new" for the one being written, or "".
+  let epic = saved?.epic ?? "";
+  // What is shown: home, an epic, or else the work screen.
+  function show(home: boolean, id = "") {
+    dashboard = home;
+    epic = id;
+  }
   const scanner = new Scanner(store);
   const registry = new Projects();
   // This app's own source, where self-update looks for a new version.
@@ -299,6 +323,67 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     first,
     saved,
   );
+  const epicDir = join(store, "epics");
+  const draftFile = join(epicDir, "draft.json");
+  let epicDraft = readJSONSafe<EpicDraft | null>(draftFile, null) ?? undefined;
+  const codexCatalog = catalog();
+  const epics: Epics = new Epics(
+    epicPort({
+      lanes,
+      store,
+      draft: (key) => drafts.get(key),
+      live: () => router.host.identity === identity,
+      catalog: () => codexCatalog,
+      changed: () => refresh(),
+      notify(e, text, lane) {
+        notify("에픽 · " + text, e.terms.goal, "", () =>
+          lane === undefined
+            ? router.host.revealEpic(e.id)
+            : router.host.reveal(lane),
+        );
+      },
+    }),
+    epicDir,
+    saved?.epics,
+  );
+  // The epic a lane's goal is a task of.
+  const epicOf = (lane: ReturnType<typeof create>) =>
+    epics.of({
+      root: lane.root,
+      slot: lane.slot,
+      task: lane.session.memory.task,
+    });
+  const tag = (found: ReturnType<typeof epics.of>) =>
+    found && {
+      id: found.epic.id,
+      goal: found.epic.terms.goal,
+      task: found.task.id,
+    };
+  function epicView(): EpicView | undefined {
+    const e = epics.list.find((e) => e.id === epic);
+    if (!e) return;
+    const open: EpicView["lanes"] = {};
+    for (const t of e.tasks) {
+      const lane = lanes.list.find((l) => epicOf(l)?.task === t);
+      if (lane)
+        open[t.id] = {
+          id: lane.id,
+          status: lane.session.status,
+          waiting: lane.session.waiting,
+        };
+    }
+    return { ...e, thinking: epics.thinking(e.id), lanes: open };
+  }
+  // The scope of a draft, with every folder as it is on disk now.
+  function scopeOf(draft: EpicDraft): EpicTerms {
+    const terms = termsOf(draft);
+    for (const { root } of terms.folders)
+      if (!existsSync(root) || realpathSync(root) !== root)
+        throw Error("참여 폴더가 없거나 바뀌었습니다: " + root);
+    const { provider } = terms;
+    if (!agentOf(provider).binary()) throw Error(agentOf(provider).missing);
+    return terms;
+  }
   if (saved)
     for (const entry of saved.list) {
       const lane = lanes.list.find((l) => l.id === entry.id)!;
@@ -317,6 +402,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       temporary,
       epoch,
       dashboard,
+      epic,
+      epics: epics.release(),
       autoCheck,
       lastAttempt,
       source: active.build,
@@ -359,10 +446,11 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   const scope = () => keyOf(current());
   const locked = () =>
     ["checking", "preview", "applying", "installing"].includes(phase);
-  // Safe to replace the window without asking: no lane works, sends or waits
-  // for permission, no goal is being started or refined, nobody is typing.
+  // No lane works, sends or waits for permission, and no epic is deciding.
+  const safe = () => lanes.safe() && epics.idle();
+  // Safe to replace the window without asking: nothing is under way, no goal is being started or refined, nobody is typing.
   const still = () =>
-    lanes.safe() && !active.engaged?.() && Date.now() - touched > STILL;
+    safe() && !active.engaged?.() && Date.now() - touched > STILL;
   function evidence(event: string, detail = "") {
     appendFileSync(
       prefix + ".events.jsonl",
@@ -382,6 +470,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     );
   }
   function refresh(replaying = false) {
+    epics.poke();
     if (!active) return;
     const { session, root, buffer } = current();
     const list = lanes.list.map((l): LaneSummary => ({
@@ -396,15 +485,18 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       active: !!l.pty,
       current: l === lanes.current,
       provider: l.session.provider,
+      epic: tag(epicOf(l)),
     }));
     announce(list);
+    const shownEpic = epicView();
+    const summaries = epics.summaries();
     for (const view of [active, preview]) {
       if (!view || view.win.isDestroyed()) continue;
       const reviewing = view === preview;
       const state: AppState = {
         root,
         recent: folders,
-        chosen: folders.includes(root),
+        chosen: chosen(),
         // Another lane works in this folder too.
         shared: lanes.list.some((l) => l !== lanes.current && l.root === root),
         user: homedir(),
@@ -414,6 +506,10 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         epoch,
         draft: drafts.get(scope()),
         dashboard,
+        epic: epic === "new" || shownEpic ? epic : "",
+        epicView: shownEpic,
+        epicDraft,
+        epics: summaries,
         status: session.status,
         mood: session.mood,
         reason: session.reason,
@@ -444,7 +540,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         kept: !previous && !!kept?.next,
         preview: reviewing,
         verified,
-        safe: lanes.safe(),
+        safe: safe(),
       };
       view.win.webContents.send("state", state);
     }
@@ -458,8 +554,18 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   // Tell the person, who may be in another app or lane, that a session
   // finished or waits for them.
   function announce(list: LaneSummary[]) {
+    // What stops an epic's task goes to its orchestrator. Only a request in
+    // the terminal is the person's.
+    const own = (id: number) => {
+      const lane = lanes.list.find((l) => l.id === id)!;
+      const state = epicOf(lane)?.epic.state;
+      return lane.waiting || (state !== "running" && state !== "verifying");
+    };
     if (!background())
-      app.setBadgeCount(list.filter((l) => l.mood === "attention").length);
+      app.setBadgeCount(
+        list.filter((l) => l.mood === "attention" && own(l.id)).length +
+          epics.list.filter((e) => e.state === "attention").length,
+      );
     const news = notices.update(
       lanes.list.map(({ id, session }) => ({
         id,
@@ -467,23 +573,33 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         pending: session.scheduled,
       })),
     );
-    if (background() || process.env.MOLT_CHECK || !Notification.isSupported())
-      return;
     for (const { id, mood } of news) {
+      if (!own(id)) continue;
       const lane = list.find((l) => l.id === id)!;
       if (lane.current && active.win.isFocused()) continue;
       const titles: Partial<Record<Mood, string>> = {
         attention: "확인이 필요합니다",
         done: "목표를 마쳤습니다",
       };
-      const note = new Notification({
-        title: titles[mood] ?? "입력을 기다립니다",
-        subtitle: basename(lane.root) + " · " + lane.status,
-        body: lane.goal,
-      });
-      note.on("click", () => router.host.reveal(id));
-      note.show();
+      notify(
+        titles[mood] ?? "입력을 기다립니다",
+        lane.goal,
+        basename(lane.root) + " · " + lane.status,
+        () => router.host.reveal(id),
+      );
     }
+  }
+  function notify(
+    title: string,
+    body: string,
+    subtitle: string,
+    click: () => void,
+  ) {
+    if (background() || process.env.MOLT_CHECK || !Notification.isSupported())
+      return;
+    const note = new Notification({ title, body, subtitle });
+    note.on("click", click);
+    note.show();
   }
   const menu = () => installMenu((command) => router.host.command(command));
   function drop(view?: View) {
@@ -946,8 +1062,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       evidence("reverted");
       return;
     }
-    if (!lanes.safe())
-      throw Error("작업과 권한 확인이 끝나면 전환할 수 있습니다");
+    if (!safe()) throw Error("작업과 권한 확인이 끝나면 전환할 수 있습니다");
     if (action === "rollback" && !locked()) {
       restore("");
       return;
@@ -970,7 +1085,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     // Things may have moved on meanwhile; an automatic switch tries again.
     if (preview !== checked || router.host.identity !== identity) return;
     if (auto && (phase !== "waiting" || !autoCheck || !still())) return;
-    if (!auto && !lanes.safe())
+    if (!auto && !safe())
       throw Error("작업과 권한 확인이 끝나면 전환할 수 있습니다");
     if (!same || (!auto && homeScope() !== checkedScope)) {
       abort("작업 또는 코드가 변경됐습니다. 다시 검증하세요");
@@ -1130,7 +1245,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     const roots = known();
     const { histories, skipped } = scanner.scan(roots);
     const exists = new Set(roots.map((r) => r.root));
-    return classify({
+    const board = classify({
       histories,
       skipped,
       name: (root) =>
@@ -1150,6 +1265,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         .filter(([key]) => exists.has(parseDraftKey(key)?.root ?? ""))
         .map(([key, draft]) => ({ key, draft })),
     });
+    for (const list of [board.running, board.waiting, board.done])
+      for (const item of list) {
+        if (item.draft) continue;
+        const found = epics.of(item);
+        item.epic = tag(found);
+        if (found?.task.state === "cancelled") item.status = "취소됨";
+      }
+    return board;
   }
   // An item the dashboard may open: a known folder and a slot in range.
   function item(raw: unknown): BoardTarget {
@@ -1164,6 +1287,9 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       task: Number.isInteger(t.task) ? (t.task as number) : undefined,
     };
   }
+  // A goal runs only in a folder the person chose: by hand, or as part of an
+  // epic's approved scope.
+  const chosen = () => folders.includes(current().root) || !!epicOf(current());
   const host = {
     identity,
     lost: gone,
@@ -1177,10 +1303,13 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     },
     connect() {
       for (const lane of lanes.list) lane.session.connect();
+      epics.connect();
     },
     shutdown() {
       controller?.abort();
       clearInterval(poll);
+      // First, so that the sessions' end is not taken for failed tasks.
+      epics.release();
       for (const lane of lanes.list) {
         lane.session.halt();
         lane.pty?.kill();
@@ -1218,15 +1347,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       return current().root;
     },
     running: () => lanes.busy().length > 0,
-    // A goal runs only in a folder the person chose.
-    chosen: () => folders.includes(current().root),
+    chosen,
     recent: () => folders,
     choose,
     // A new lane starts like a new goal, in the given folder; the person
     // can change the folder before starting it.
     spawn(path: string) {
       lanes.spawn(path);
-      dashboard = false;
+      show(false);
       replay();
     },
     // A project was chosen for a goal: show its folder (moving the current
@@ -1247,7 +1375,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     },
     // Picking a lane, from the sidebar or a notification, shows its work.
     pick(id: number) {
-      dashboard = false;
+      show(false);
       if (lanes.current.id === id) return;
       lanes.select(id);
       replay();
@@ -1271,10 +1399,57 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     // Switching screens changes only what is shown: sessions keep running
     // and the work screen stays mounted with its terminal and draft.
     home() {
-      dashboard = true;
+      show(true);
     },
     work() {
-      dashboard = false;
+      show(false);
+    },
+    epics,
+    // The epic screen: an epic, or "new".
+    showEpic(id: string) {
+      if (id !== "new") epics.get(id);
+      show(false, id);
+    },
+    revealEpic(id: string) {
+      active.win.show();
+      active.win.focus();
+      host.showEpic(id);
+      refresh();
+    },
+    get epicDraft() {
+      return epicDraft;
+    },
+    writeEpic(draft: EpicDraft | undefined) {
+      touched = Date.now();
+      epicDraft = draft;
+      writeJSON(draftFile, draft ?? null, false, { mkdir: true });
+    },
+    // The exact scope to show for approval, and what approves it.
+    reviewEpic(draft: EpicDraft) {
+      const terms = scopeOf(draft);
+      return { terms, approval: approve(terms) };
+    },
+    startEpic(draft: EpicDraft, approval: unknown) {
+      const terms = scopeOf(draft);
+      if (approval !== approve(terms))
+        throw Error(
+          "범위가 바뀌었습니다. 전체 범위를 다시 확인하고 승인하세요",
+        );
+      // Their work is listed on home from here on.
+      for (const { root } of terms.folders) registry.register(root);
+      const { id } = epics.start(terms);
+      host.writeEpic(undefined);
+      show(false, id);
+    },
+    // The terminal of an epic's task, or where to read its record when no
+    // lane holds it any more.
+    openTask(id: string, name: string) {
+      const task = epics.get(id).tasks.find((t) => t.id === name);
+      const link = task && linkOf(task);
+      if (!link) throw Error("아직 시작하지 않은 작업입니다");
+      const lane = lanes.list.find((l) => epicOf(l)?.task === task);
+      if (!lane) return link;
+      host.pick(lane.id);
     },
     // Open an item: its folder and slot in the work screen. The person chose
     // this folder before (it is a known one) and chooses it again here.
@@ -1282,7 +1457,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       const t = item(raw);
       lanes.open(t.root, t.slot);
       choose(t.root);
-      dashboard = false;
+      show(false);
       replay();
     },
     // New work: an empty composer. The shown lane is used when it holds
@@ -1293,7 +1468,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       const empty =
         !lane.pty && !lane.session.memory.goal && !written(drafts.get(scope()));
       const path = folders.includes(lane.root) ? lane.root : folders[0];
-      dashboard = false;
+      show(false);
       if (!empty && path) lanes.spawn(path);
       replay();
     },

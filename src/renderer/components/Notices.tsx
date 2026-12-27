@@ -52,6 +52,8 @@ export function Notices({
   dismiss: () => void;
 }) {
   const running = providerOf(s.provider);
+  // An epic covers the lane these are about.
+  const lane = !s.epic;
   return (
     <div className="notices">
       {s.phase === "preview" && !s.safe && (
@@ -64,7 +66,7 @@ export function Notices({
           앱 버전이 일치하지 않아 첨부를 중지했습니다. 새 버전을 검증하세요.
         </Notice>
       )}
-      {!s.active && !s.installed[choice] && (
+      {lane && !s.active && !s.installed[choice] && (
         <Notice>
           {PRODUCT[choice]}를 찾지 못했습니다. {INSTALL[choice]}. 설치한 뒤
           Moltloop를 다시 여세요.
@@ -81,7 +83,7 @@ export function Notices({
         </Notice>
       )}
       {s.failure && <Notice>{s.failure}</Notice>}
-      {s.active && s.mood === "starting" && (
+      {lane && s.active && s.mood === "starting" && (
         <Notice tone="info">
           {PRODUCT[running]}를 여는 중입니다. 처음 여는 폴더라면 아래 터미널에서
           신뢰 여부를 선택하세요.
@@ -89,11 +91,12 @@ export function Notices({
             " 훅 검토 화면이 나오면 Moltloop 훅을 확인하고 신뢰해야 목표 전달, 자동 진행과 검증이 동작합니다."}
         </Notice>
       )}
-      {s.reason ? (
+      {lane && s.reason ? (
         <Notice tone="ask">
           <b>작업 차단</b> · {s.reason}
         </Notice>
       ) : (
+        lane &&
         s.active &&
         s.mood === "attention" && (
           <Notice tone="ask">

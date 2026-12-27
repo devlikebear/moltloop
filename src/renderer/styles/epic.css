@@ -1,0 +1,359 @@
+/* Writing an epic. */
+.epic-folders h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.epic-folders h2 em {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ask);
+}
+.epic-folders h2 small {
+  font-weight: 450;
+}
+.epic-folders ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.epic-folders li {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--sheet);
+}
+.epic-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.epic-folder .icon:first-child {
+  color: var(--accent);
+}
+.epic-folder code {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-3);
+}
+.epic-folders textarea {
+  min-height: 36px;
+  max-height: 120px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.epic-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+/* The approved scope, before the start and beside a running epic. */
+.epic-scope {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px 14px;
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--sheet);
+}
+.epic-scope dt {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.epic-scope dd {
+  margin: 0;
+  min-width: 0;
+}
+.epic-scope p {
+  white-space: pre-wrap;
+}
+.epic-scope code {
+  color: var(--ink-2);
+}
+.epic-terms {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 18px;
+  list-style: disc;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+/* A running epic. */
+.epic-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.epic-head > .mood {
+  width: 20px;
+  height: 20px;
+  margin-top: 5px;
+}
+.epic-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.epic-head h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 20px;
+  line-height: 1.35;
+  letter-spacing: -0.4px;
+}
+.epic-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.epic[data-state="attention"] .epic-state b {
+  color: var(--ask);
+}
+.epic-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 45%;
+  font-size: 13px;
+}
+.epic-halt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--raise);
+}
+.epic-halt[data-state="attention"] {
+  background: var(--ask-soft);
+}
+.epic-halt > p {
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+.epic-halt[data-state="attention"] > p {
+  color: var(--ask);
+  font-weight: 600;
+}
+.epic-halt input {
+  background: var(--sheet);
+}
+.epic-task {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sheet);
+}
+.epic-task[data-attention],
+.epic-task[data-state="failed"] {
+  border-color: var(--ask);
+}
+.epic-task[data-state="cancelled"] {
+  opacity: 0.65;
+}
+.epic-task > .mood {
+  margin-top: 2px;
+}
+.epic-task > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.epic-task > button {
+  flex: none;
+}
+.epic-task-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+.epic-task em {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink-3);
+}
+.epic-task:is([data-state="running"], [data-state="done"]) em {
+  color: var(--accent);
+}
+.epic-task[data-state="failed"] em,
+.epic-task[data-attention] .status {
+  color: var(--ask);
+}
+.epic-task .item-project {
+  font-size: 12px;
+  font-weight: 620;
+  color: var(--ink-2);
+}
+.epic-goal {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.epic-task .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.epic .why,
+.epic-task :is(.status, .note, details) {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.epic :is(.why, .note),
+.epic-task details p {
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+.epic summary {
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.epic-check summary {
+  color: var(--ask);
+  font-weight: 600;
+}
+.epic-check[data-ok] summary {
+  color: var(--accent);
+}
+.epic-check .icon {
+  vertical-align: -3px;
+}
+.epic-check pre {
+  max-height: 220px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--well);
+  font: 12px/1.6 var(--mono);
+  white-space: pre-wrap;
+}
+.epic-approved .epic-scope {
+  margin-top: 8px;
+}
+.epic-log {
+  display: flex;
+  flex-direction: column;
+}
+.epic-log li {
+  display: grid;
+  grid-template-columns: 84px 96px minmax(0, 1fr);
+  gap: 10px;
+  padding: 9px 0;
+  font-size: 13px;
+}
+.epic-log li + li {
+  border-top: 1px solid var(--line);
+}
+.epic-log time {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.epic-log li[data-by="ai"] small {
+  color: var(--accent);
+  font-weight: 600;
+}
+.epic-log li[data-refused] b {
+  color: var(--bad);
+}
+.epic-log p {
+  max-height: 180px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+/* An epic, and what belongs to it, among other work. */
+.epic-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  padding: 0 7px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bar .epic-tag {
+  flex: none;
+  max-width: 180px;
+  min-height: 26px;
+  font-size: 12px;
+}
+.epics {
+  flex: none;
+  max-height: 30%;
+  overflow-y: auto;
+  padding: 0 10px 8px;
+}
+.epics button {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  justify-content: start;
+  gap: 1px 9px;
+  width: 100%;
+  padding: 8px 10px;
+  background: transparent;
+  line-height: 1.4;
+  text-align: left;
+}
+.epics button[aria-pressed="true"] {
+  background: var(--sheet);
+}
+.epics :is(span.title, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.epics span.title {
+  font-size: 13px;
+}
+.epics small {
+  grid-column: 2;
+  font-weight: 450;
+}
+.epics li[data-state="attention"] small {
+  color: var(--ask);
+  font-weight: 600;
+}
+.home-head > div {
+  display: flex;
+  gap: 8px;
+}

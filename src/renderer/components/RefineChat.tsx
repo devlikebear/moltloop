@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { providerOf, SHORT } from "../../shared";
+import { providerOf, SHORT, type Turn } from "../../shared";
 import type { Form } from "../hooks/useForm";
 import type { Goal } from "../hooks/useGoal";
 import { enter } from "../ui";
@@ -10,8 +10,10 @@ export function RefineChat({
   g,
   lead,
 }: {
-  f: Form;
-  g: Goal;
+  f: Pick<Form, "chat" | "answer"> & {
+    patch: (change: { chat?: Turn[]; answer?: string }) => void;
+  };
+  g: Pick<Goal, "thinking" | "provider" | "refinable" | "ask">;
   lead: boolean;
 }) {
   const { chat, answer } = f;

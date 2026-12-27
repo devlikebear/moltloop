@@ -18,6 +18,8 @@ import { MemoryDrawer } from "./components/MemoryDrawer";
 import type { Tab } from "./components/Drawer";
 import { Icon } from "./components/Icon";
 import { Dashboard } from "./components/Dashboard";
+import { EpicCompose } from "./components/EpicCompose";
+import { EpicScreen } from "./components/EpicScreen";
 import { reason } from "./ui";
 const { act: invoke, listen, pick, paste, pathOf } = window.loop;
 const SIDEBAR = "sidebar-hidden";
@@ -107,7 +109,9 @@ function Workspace({
     else if (name === "prompt")
       (
         prompt.current ??
-        document.querySelector<HTMLElement>(".composer textarea")
+        document.querySelector<HTMLElement>(
+          "main > :not([hidden]) .composer textarea",
+        )
       )?.focus();
     else if (name === "close") {
       const lane = s.lanes.find((l) => l.current)!;
@@ -132,7 +136,11 @@ function Workspace({
   // waits for the person.
   const waiting =
     s.phase === "preview" ||
+    s.epics.some((e) => e.state === "attention") ||
     s.lanes.some((l) => !l.current && l.mood === "attention");
+  // Home or an epic covers the work screen.
+  const covered = s.dashboard || !!s.epic;
+  const { epic } = s.lanes.find((l) => l.current)!;
   return (
     <div className="app" data-narrow={narrow || undefined}>
       {!narrow && (
@@ -174,8 +182,23 @@ function Workspace({
               </>
             )}
           </button>
+          {epic && !covered && (
+            <button
+              className="epic-tag"
+              title={epic.goal + "\n에픽 화면으로 갑니다"}
+              onClick={() =>
+                window.loop
+                  .epic("show", { id: epic.id })
+                  .catch((e) => report(reason(e)))
+              }
+            >
+              에픽 · {epic.task}
+            </button>
+          )}
           {s.dashboard ? (
             <h1 className="where">홈</h1>
+          ) : s.epic ? (
+            <h1 className="where">{s.epic === "new" ? "새 에픽" : "에픽"}</h1>
           ) : s.active ? (
             <GoalBar s={s} act={act} />
           ) : (
@@ -191,10 +214,20 @@ function Workspace({
           dismiss={() => report("")}
         />
         {s.dashboard && <Dashboard s={s} act={act} report={report} />}
+        {s.epic === "new" && <EpicCompose s={s} report={report} />}
+        {s.epicView && (
+          <EpicScreen
+            key={s.epic}
+            s={s}
+            e={s.epicView}
+            act={act}
+            report={report}
+          />
+        )}
         {/* The work screen stays mounted behind home. */}
         {s.active ? (
           <Work
-            hidden={s.dashboard}
+            hidden={covered}
             s={s}
             f={f}
             g={g}
@@ -204,7 +237,7 @@ function Workspace({
           />
         ) : (
           <Compose
-            hidden={s.dashboard}
+            hidden={covered}
             s={s}
             f={f}
             g={g}

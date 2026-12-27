@@ -42,6 +42,7 @@ export type RunOptions<T> = Omit<Run<T>, "file" | "args"> & {
   tuning?: Tuning;
   tools?: string;
   allowedTools?: string;
+  dirs?: string[];
   schema?: object;
 };
 export function runClaude<T>(options: RunOptions<T>) {
@@ -52,6 +53,7 @@ export function runClaude<T>(options: RunOptions<T>) {
   args.push("--tools", options.tools ?? "");
   if (options.allowedTools !== undefined)
     args.push("--allowedTools", options.allowedTools);
+  for (const dir of options.dirs ?? []) args.push("--add-dir", dir);
   args.push(
     "--strict-mcp-config",
     "--no-session-persistence",
@@ -62,12 +64,13 @@ export function runClaude<T>(options: RunOptions<T>) {
     args.push("--json-schema", JSON.stringify(options.schema));
   return run({ ...options, file, args });
 }
-export function ask({ read, ...question }: Question) {
+export function ask({ read, dirs, ...question }: Question) {
   const tools = read ? "Read,Glob,Grep" : undefined;
   return runClaude({
     ...question,
     tools,
     allowedTools: tools,
+    dirs: read ? dirs : undefined,
     parse: parseStructuredResult,
   });
 }

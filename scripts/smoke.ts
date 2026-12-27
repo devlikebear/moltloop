@@ -1378,3 +1378,4 @@ process.stdin.on('data',chunk=>{
   }
   console.log("PASS codex");
 }
+await import("./smoke-epic");
