@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { Memory } from "../src/main/memory";
 import { Session } from "../src/main/session";
 import { Drafts } from "../src/main/drafts";
+import { lastProvider } from "../src/main/dashboard";
 import { LIMIT } from "../src/main/goal";
 import { agentOf } from "../src/main/provider";
 import { prepare } from "../src/main/finish";
 import { chapters } from "../src/renderer/history";
-import type { Contract, Provider } from "../src/shared";
+import { providerFor, type Contract, type Provider } from "../src/shared";
 // Running a goal with either provider through the real act handler, session
 // and memory. Only the window, the terminal process and the CLIs' locations
 // are replaced.
@@ -341,11 +342,14 @@ test("the chosen provider survives a restart and a change of folder", () => {
     promptFiles: [],
   };
   const drafts = new Drafts(file);
-  drafts.set("a", { ...empty, provider: "codex" });
-  drafts.set("b", { ...empty, provider: "claude" });
+  drafts.set("a", { ...empty, provider: "codex", picked: true });
+  drafts.set("b", { ...empty, provider: "claude", picked: true });
+  drafts.set("default", { ...empty, provider: "codex" });
   const again = new Drafts(file);
   expect(again.get("a")?.provider).toBe("codex");
-  expect(again.get("b")).toBeUndefined();
+  // Claude Code picked over the project's default is a choice too.
+  expect(again.get("b")?.provider).toBe("claude");
+  expect(again.get("default")).toBeUndefined();
   // Nothing written yet: the choice still goes along to the new folder, but
   // not over a goal already being written there.
   again.move("a", "c");
@@ -385,4 +389,84 @@ test("the record names the tool in words", () => {
   expect(chapters(m.timeline(), false)[0].items).toMatchObject([
     { label: "실행 도구", text: "Codex" },
   ]);
+});
+test("a project's last used provider covers its lanes and old records", () => {
+  vi.useFakeTimers();
+  try {
+    const at = (time: string) => vi.setSystemTime(new Date(time));
+    expect(lastProvider(store, "/p")).toBe("claude");
+    at("2026-01-01T00:00:00Z");
+    const main = new Memory(store, "/p");
+    main.start("one", undefined, undefined, "codex");
+    expect(lastProvider(store, "/p")).toBe("codex");
+    expect(lastProvider(store, "/other")).toBe("claude");
+    // A goal without a provider row, as before the choice existed, in another
+    // lane of the same folder.
+    at("2026-01-02T00:00:00Z");
+    const lane = new Memory(store, "/p", 1);
+    lane.start("two");
+    expect(lastProvider(store, "/p")).toBe("claude");
+    // Later output is not a use; resuming with another tool is.
+    at("2026-01-03T00:00:00Z");
+    main.record("progress", "late");
+    expect(lastProvider(store, "/p")).toBe("claude");
+    lane.use("codex");
+    expect(lastProvider(store, "/p")).toBe("codex");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+test("a new goal defaults to the last used provider, an old draft to Claude", () => {
+  const empty = {
+    goal: "",
+    message: "",
+    note: "",
+    goalFiles: [],
+    promptFiles: [],
+  };
+  expect(providerFor(undefined, "codex")).toBe("codex");
+  expect(providerFor(empty, "codex")).toBe("codex");
+  expect(providerFor({ ...empty, message: "unsent" }, "codex")).toBe("codex");
+  // Written before there was a choice.
+  expect(providerFor({ ...empty, goal: "old" }, "codex")).toBe("claude");
+  expect(
+    providerFor({ ...empty, provider: "claude", picked: true }, "codex"),
+  ).toBe("claude");
+  expect(
+    providerFor({ ...empty, goal: "g", provider: "codex" }, "claude"),
+  ).toBe("codex");
+});
+test("a goal moved to another project takes its default unless one was picked", () => {
+  const drafts = new Drafts(join(store, "drafts.json"));
+  const draft = {
+    goal: "g",
+    message: "",
+    note: "",
+    goalFiles: [],
+    promptFiles: [],
+    provider: "claude",
+  };
+  drafts.set("a", draft);
+  drafts.move("a", "b", "codex");
+  expect(drafts.get("b")?.provider).toBe("codex");
+  drafts.set("c", { ...draft, picked: true });
+  drafts.move("c", "d", "codex");
+  expect(drafts.get("d")?.provider).toBe("claude");
+  // A refinement underway stays with the tool that answers it.
+  drafts.set("e", { ...draft, chat: [{ role: "user", text: "x" }] });
+  drafts.move("e", "f", "codex");
+  expect(drafts.get("f")?.provider).toBe("claude");
+  // Through the project suggestion.
+  drafts.write("g", "found", "codex");
+  expect(drafts.get("g")).toMatchObject({ goal: "found", provider: "codex" });
+  drafts.write("h", "found", "codex", "claude");
+  expect(drafts.get("h")).toMatchObject({ provider: "claude", picked: true });
+});
+test("Codex: an approval request waits for the person until a tool runs", () => {
+  const s = connected("codex");
+  s.hook({ event: "UserPromptSubmit", prompt: "go" });
+  s.hook({ event: "PermissionRequest", tool: "Bash" });
+  expect(s.mood).toBe("attention");
+  s.hook({ event: "PostToolUse", tool: "Bash" });
+  expect(s.mood).toBe("working");
 });

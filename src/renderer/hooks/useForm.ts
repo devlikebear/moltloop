@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { providerOf, type AppState, type Turn } from "../../shared";
+import { providerFor, type AppState, type Turn } from "../../shared";
 import { useFiles } from "./useFiles";
 import { useDraft } from "./useDraft";
 // Everything the person types in this workspace. It starts from the saved
@@ -12,7 +12,8 @@ export function useForm(
 ) {
   const saved = s.draft;
   const [data, set] = useState({
-    provider: providerOf(saved?.provider),
+    provider: providerFor(saved, s.lastProvider),
+    picked: !!saved?.picked,
     goal: saved?.goal ?? "",
     message: saved?.message ?? "",
     note: saved?.note ?? "",

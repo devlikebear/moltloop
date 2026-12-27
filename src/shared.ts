@@ -146,6 +146,8 @@ export type Draft = {
   promptFiles: string[];
   // Absent in drafts from before the choice: Claude Code.
   provider?: string;
+  // The person picked it; otherwise it came from the project's default.
+  picked?: boolean;
   // Goal refinement conversation, kept until the goal starts.
   chat?: Turn[];
   answer?: string;
@@ -169,6 +171,14 @@ export function written(draft?: Draft) {
     !!chat?.length
   );
 }
+// The CLI of a goal being written: the one picked or already written with
+// (Claude Code, for a draft from before the choice), else the one its project
+// used last.
+export const providerFor = (
+  draft: Draft | undefined,
+  last: unknown,
+): Provider =>
+  providerOf(draft?.picked || written(draft) ? draft?.provider : last);
 // Policies that push, open, merge or release on the remote: they change
 // something outside this computer and need the person's explicit consent.
 export const isRemoteFinish = (finish: Finish | string | undefined) =>
@@ -382,6 +392,8 @@ export type AppState = WindowDetails & {
   goal: string;
   // What runs, or last ran, the current goal.
   provider: Provider;
+  // What this folder's goals used last: the default for a new goal.
+  lastProvider: Provider;
   // How the current goal ended, or "" while work remains.
   finished: string;
   contract: Contract;

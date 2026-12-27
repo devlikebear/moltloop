@@ -154,7 +154,11 @@ export function open(host: Host, store: string) {
         const goal = clip(p.goal, 8000);
         const project = apply(projects, choice(p.choice));
         if (goal.trim()) projects.touch(project.root, goal);
-        host.project(project.root, goal, providerOf(p.provider));
+        host.project(
+          project.root,
+          goal,
+          p.provider === undefined ? undefined : providerOf(p.provider),
+        );
         return project;
       }
       throw Error("알 수 없는 프로젝트 요청입니다");

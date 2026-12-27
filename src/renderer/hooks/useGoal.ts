@@ -64,10 +64,10 @@ export function useGoal({
                       ".consent input",
                     ]
                   : [""];
-  const refinable = enabled && typeof window.loop.refine === "function";
+  const refinable =
+    enabled && installed && typeof window.loop.refine === "function";
   const canStart = idle && !missing;
-  const canRefine =
-    idle && refinable && installed && s.chosen && !!f.goal.trim();
+  const canRefine = idle && refinable && s.chosen && !!f.goal.trim();
   // The CLI answers with questions and a new goal draft, which replaces the
   // composer text so the person can edit or start it.
   async function ask(text: string) {

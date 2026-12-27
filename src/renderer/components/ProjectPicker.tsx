@@ -25,6 +25,7 @@ export function ProjectPicker({
   act,
   goal,
   provider,
+  picked,
   finding,
   find,
   lead,
@@ -40,6 +41,8 @@ export function ProjectPicker({
   act: Act;
   goal: string;
   provider: Provider;
+  // Chosen by the person, so it goes along to the project.
+  picked: boolean;
   finding: Finding | undefined;
   find: (
     f: Finding | undefined | ((old?: Finding) => Finding | undefined),
@@ -118,7 +121,7 @@ export function ProjectPicker({
       await window.loop.project("use", s.scope, {
         choice,
         goal: topic.trim() || goal.trim(),
-        provider,
+        provider: picked ? provider : undefined,
       });
       find(undefined);
     } catch (e) {

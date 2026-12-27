@@ -27,7 +27,8 @@ function project(
 function project(
   action: "use",
   scope: string,
-  payload: { choice: ProjectChoice; goal: string; provider: Provider },
+  // provider: only one the person picked; without it the project's default.
+  payload: { choice: ProjectChoice; goal: string; provider?: Provider },
 ): Promise<ProjectSummary>;
 function project(action: string, scope: string, payload?: unknown) {
   return ipcRenderer.invoke("project", action, scope, payload);

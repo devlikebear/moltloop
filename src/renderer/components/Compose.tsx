@@ -82,7 +82,7 @@ export function Compose({
           <ProviderPicker
             s={s}
             value={f.provider}
-            set={(provider) => f.patch({ provider })}
+            set={(provider) => f.patch({ provider, picked: true })}
             locked={g.locked || s.busy || s.preview || !!finding}
           />
           <ProjectPicker
@@ -90,6 +90,7 @@ export function Compose({
             act={act}
             goal={f.goal}
             provider={f.provider}
+            picked={f.picked}
             finding={finding}
             find={find}
             lead={lead === "folder"}

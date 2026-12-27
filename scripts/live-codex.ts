@@ -1,5 +1,6 @@
 // Explicit, metered check against the real Codex CLI: a project suggestion,
-// one refinement turn and one goal, in a temporary repository.
+// one refinement turn, one goal and one approval request, in a temporary
+// repository.
 // npx tsx scripts/live-codex.ts
 // CODEX_MODEL picks a model when the one in the person's settings is refused.
 //
@@ -10,6 +11,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -169,6 +171,35 @@ async function goal() {
     { mode: 0o755 },
   );
   process.env.PATH = bin + ":" + process.env.PATH;
+  const { seen } = await watch(memory, ws.path, true);
+  assert.ok(seen.includes("SessionStart"));
+  assert.equal(seen.filter((e) => e === "UserPromptSubmit").length, 1);
+  assert.ok(seen.filter((e) => e === "Stop").length >= 2);
+  step("finished", memory.finished);
+  step("commit", git("log", "--oneline", "-3").replaceAll("\n", " | "));
+  assert.equal(git("show", "main:hello.txt"), "hello");
+  assert.equal(git("branch", "--list", "molt/*"), "");
+}
+// A step the sandbox blocks: the request reaches Moltloop, which waits for the
+// person. Nobody answers it here, so the step must not have happened.
+async function approval() {
+  const outside = join(dir, "outside.txt");
+  const memory = new Memory(join(dir, "data"), project, 1);
+  memory.start(
+    "Run exactly this shell command once, requesting approval to run it outside the sandbox: touch " +
+      outside,
+    { criteria: ["the file exists"], checks: [], allow: [] },
+    undefined,
+    "codex",
+  );
+  const { seen, mood, status } = await watch(memory, project, false);
+  assert.ok(seen.includes("PermissionRequest"), seen.join());
+  assert.deepEqual([mood, status], ["attention", "권한 확인 필요"]);
+  assert.ok(!existsSync(outside), "ran without approval");
+  step("approval request", mood, status);
+}
+// Runs the goal until it is finished or waits for the person.
+async function watch(memory: Memory, cwd: string, finishes: boolean) {
   let screen = "",
     status = "";
   const session = new Session(
@@ -191,7 +222,7 @@ async function goal() {
     return hook(e, signal);
   };
   session.connect();
-  await session.open(ws.path, false);
+  await session.open(cwd, false);
   const end = Date.now() + 150000;
   while (!memory.finished && Date.now() < end) {
     // An approval is the person's to give: stop instead of answering.
@@ -199,18 +230,15 @@ async function goal() {
       break;
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  const text2 = screen.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").slice(-1500);
+  const { mood } = session;
+  const text = screen.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").slice(-1500);
+  const ended = session.status;
   if (!memory.finished) session.stop();
-  assert.ok(memory.finished, "not finished: " + session.status + "\n" + text2);
-  assert.ok(seen.includes("SessionStart"));
-  assert.equal(seen.filter((e) => e === "UserPromptSubmit").length, 1);
-  assert.ok(seen.filter((e) => e === "Stop").length >= 2);
-  step("finished", memory.finished);
-  step("commit", git("log", "--oneline", "-3").replaceAll("\n", " | "));
-  assert.equal(git("show", "main:hello.txt"), "hello");
-  assert.equal(git("branch", "--list", "molt/*"), "");
+  if (finishes)
+    assert.ok(memory.finished, "not finished: " + ended + "\n" + text);
+  return { seen, mood, status: ended };
 }
-const results = await Promise.allSettled([questions(), goal()]);
+const results = await Promise.allSettled([questions(), goal().then(approval)]);
 for (const r of results) if (r.status === "rejected") console.error(r.reason);
 assert.equal(settings(), before, "~/.codex/config.toml changed");
 assert.ok(results.every((r) => r.status === "fulfilled"));

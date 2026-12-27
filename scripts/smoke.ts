@@ -1096,9 +1096,17 @@ if(process.cwd().includes('/.moltloop/worktrees/')){
  return
 }
 process.stdin.setRawMode(true)
-run('Stop',{last_assistant_message:'BLOCKED: codex needs a login'})
-let typed=''
+run('PermissionRequest',{tool_name:'Bash'})
+let typed='',asking=true
 process.stdin.on('data',chunk=>{
+ if(asking){
+  // Terminal replies are not the person's answer.
+  if(String(chunk)!=='y')return
+  asking=false
+  run('PostToolUse',{tool_name:'Bash'})
+  run('Stop',{last_assistant_message:'BLOCKED: codex needs a login'})
+  return
+ }
  log('typed.txt',typed+=chunk)
  if(chunk.includes(9)){run('UserPromptSubmit',{prompt:'x'});run('Stop',{last_assistant_message:'DONE: codex verified'})}
 })
@@ -1116,7 +1124,7 @@ process.stdin.on('data',chunk=>{
   const read = (name: string) => readFileSync(join(out, name), "utf8");
   // Only the stand-ins are found: node beside them, no login shell folders.
   symlinkSync(process.execPath, join(bin, "node"));
-  for (const first of [true, false]) {
+  for (const phase of ["choose", "run", "again"]) {
     const app = await launch({
       cwd: project,
       args: [resolve("."), "--user-data-dir=" + join(state, "data")],
@@ -1137,7 +1145,36 @@ process.stdin.on('data',chunk=>{
       });
       const claude = p.getByRole("radio", { name: /Claude Code/ });
       const codex = p.getByRole("radio", { name: /Codex/ });
-      if (first) {
+      // The person answers the stand-in's approval request in the terminal.
+      const approve = async () => {
+        await p.locator(".notice", { hasText: "권한 확인 필요" }).waitFor();
+        await p.locator(".xterm-helper-textarea").focus();
+        await p.keyboard.press("y");
+        await p
+          .locator(".notice", { hasText: /작업 차단.*codex needs a login/ })
+          .waitFor();
+      };
+      if (phase === "again") {
+        // The stopped goal resumes with its own provider, and the project's
+        // next goal defaults to it, after a restart too.
+        await toWork(p);
+        await p.locator("article.last").waitFor();
+        assert.ok(await codex.isChecked(), "the project's last provider");
+        assert.equal(
+          await p.getByLabel("이어서 실행할 도구").inputValue(),
+          "codex",
+        );
+        rmSync(join(out, "args.json"));
+        await p.getByRole("button", { name: "이어서 실행" }).click();
+        await approve();
+        assert.match(read("args.json"), /Resume the current goal/);
+        assert.match(read("context.txt"), /codex plain goal/);
+        assert.ok(!existsSync(join(out, "claude-called")), "claude was called");
+        await p.getByRole("button", { name: "종료", exact: true }).click();
+        await p.locator("article.last").waitFor();
+        continue;
+      }
+      if (phase === "choose") {
         await create(p);
         // Claude Code is the default; the choice alone is kept.
         assert.ok(await claude.isChecked());
@@ -1232,6 +1269,14 @@ process.stdin.on('data',chunk=>{
           .locator(".notice", { hasText: /Codex 설치가 필요합니다/ })
           .waitFor();
         await p.getByText("Codex를 먼저 설치하세요").waitFor();
+        assert.ok(
+          await p.getByRole("button", { name: /새 목표 시작/ }).isDisabled(),
+        );
+        // The answer waiting in the conversation cannot be sent either.
+        assert.ok(
+          await p.locator(".refine button", { hasText: "답변" }).isDisabled(),
+          "refinement is blocked",
+        );
         await filled();
         await p.screenshot({ path: join(dir, "codex-missing.png") });
         renameSync(join(bin, "gone"), join(bin, "codex"));
@@ -1263,13 +1308,16 @@ process.stdin.on('data',chunk=>{
       );
       assert.deepEqual(JSON.parse(read("second.json")), {});
       assert.equal(git("show", "main:feature.txt"), "x");
-      // In the chosen folder, with only the controls Codex has.
-      await codex.check();
+      // In the chosen folder, with only the controls Codex has. It is the
+      // default now, as what the project used last.
+      assert.ok(await codex.isChecked(), "the project's last provider");
       await goal.fill("codex plain goal");
       await terms.nth(0).fill("c");
       await p.getByLabel("마무리 정책").selectOption("off");
       await start.click();
-      await p.getByText(/codex needs a login/).waitFor();
+      await approve();
+      // Not while it runs: there is nothing to change it with.
+      assert.equal(await p.getByRole("radio").count(), 0);
       assert.equal(read("cwd.txt"), realpathSync(project));
       const commands = p.getByRole("group", { name: "Codex 명령" });
       assert.deepEqual(await commands.getByRole("button").allInnerTexts(), [
