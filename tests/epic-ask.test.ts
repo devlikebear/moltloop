@@ -41,7 +41,7 @@ test("the orchestrator is told the scope, the tasks and the choices", () => {
   epic.events.push("[Person] hurry");
   const text = decisionPrompt(epic, choices({ claude: true, codex: false }));
   for (const part of [
-    /\/api · 백엔드/,
+    /folder: "\/api"\n  role: 백엔드/,
     /npm run lint/,
     /hurry/,
     /sonnet \(low/,

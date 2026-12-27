@@ -64,7 +64,7 @@ export function decisionPrompt(epic: Epic, choices: Choices) {
     "Write every text for people (summary, reason, text of ask) in the language of the epic goal.",
     "Answer with summary (one or two sentences on where the epic stands) and decisions, a list that may be empty when the running tasks just need to go on. You are called again when a task finishes, fails or is blocked, so never decide just to wait. Fields a decision does not use stay empty. Each decision has a kind and a reason:",
     bullets([
-      "create: a new task. task: a new short name (letters, digits, -). folder: exactly one of the folders below. goal: self-contained, written for an agent that sees only that folder and the results of the tasks named in after; state interfaces it must follow. criteria: observable outcomes. checks: shell commands Moltloop runs in the folder to accept the task; each must exist or be created by the task, finish on its own and change nothing. after: names of tasks that must be done first; their results are passed on. provider, model, effort: from the list below, fitting the difficulty; an empty model or effort is the CLI's default. finish: off or local, see the scope. allow: only rules from the approved list that the task needs. reason: say why this task and why these model settings.",
+      "create: a new task. task: a new short name (letters, digits, -). folder: the complete absolute path of one of the folders below, never its role or name. goal: self-contained, written for an agent that sees only that folder and the results of the tasks named in after; state interfaces it must follow. criteria: observable outcomes. checks: shell commands Moltloop runs in the folder to accept the task; each must exist or be created by the task, finish on its own and change nothing. after: names of tasks that must be done first; their results are passed on. provider, model, effort: from the list below, fitting the difficulty; an empty model or effort is the CLI's default. finish: off or local, see the scope. allow: only rules from the approved list that the task needs. reason: say why this task and why these model settings.",
       "order: change what an unstarted task waits for. task, after (the complete new list).",
       "instruct: tell a running or stopped task something. task, text.",
       "retry: take a stopped task up again. task, text (what to do differently). provider, model, effort only to change them.",
@@ -84,7 +84,12 @@ export function decisionPrompt(epic: Epic, choices: Choices) {
     "Completion conditions:\n" + bullets(terms.criteria),
     "Integration check, run by Moltloop after complete:\n" +
       bullets(terms.checks.map((c) => c.command + "  (in " + c.root + ")")),
-    "Folders:\n" + bullets(terms.folders.map((f) => f.root + " · " + f.role)),
+    "Folders:\n" +
+      bullets(
+        terms.folders.map(
+          (f) => "folder: " + JSON.stringify(f.root) + "\n  role: " + f.role,
+        ),
+      ),
     "Wrap-up a task may use: off" +
       (terms.finish === "local"
         ? " (works directly in the folder), local (a git worktree and branch of its own, merged into the folder's branch by Moltloop; needs a git repository)"
