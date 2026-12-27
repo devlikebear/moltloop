@@ -19,6 +19,19 @@ export function UpdateCard({ s, act }: { s: AppState; act: Act }) {
     </button>
   );
   const review = s.preview || s.phase === "preview";
+  const toggle = (
+    <label className="switch">
+      <input
+        type="checkbox"
+        checked={s.autoCheck}
+        onChange={() => act("watch")}
+      />
+      <span title="Moltloop 소스의 목표가 끝나면 별도 사본에서 검사하고, 통과하면 모든 작업이 멈췄을 때 버튼 없이 이 앱을 교체합니다. 끄면 자동으로 검사하거나 교체하지 않습니다">
+        자동 검증
+      </span>
+      <small>{s.autoCheck ? "통과하면 자동 교체" : "자동 교체도 꺼짐"}</small>
+    </label>
+  );
   return (
     <div className="update" aria-label="앱 버전" data-phase={s.phase}>
       {s.label && (
@@ -27,7 +40,8 @@ export function UpdateCard({ s, act }: { s: AppState; act: Act }) {
           {s.label}
         </p>
       )}
-      {s.phase === "preview" && (
+      {s.from && <small>사용 중 · {s.from}</small>}
+      {(s.phase === "preview" || s.phase === "waiting") && (
         <details>
           <summary>
             변경 파일 {s.changed.length}개 · 후보 {s.target.slice(0, 8)}
@@ -45,9 +59,20 @@ export function UpdateCard({ s, act }: { s: AppState; act: Act }) {
         </>
       ) : s.phase === "checking" ? (
         button("검증 취소", "cancel")
+      ) : s.phase === "waiting" ? (
+        <>
+          {button("적용 취소", "cancel")}
+          {toggle}
+        </>
       ) : (
-        s.phase !== "applying" && (
+        !["applying", "installing"].includes(s.phase) && (
           <>
+            {s.install &&
+              button("설치하고 다시 시작", "install", {
+                primary: true,
+                title:
+                  "실행 중에 바꿀 수 없는 변경입니다. 확인하면 세션을 종료하고 설치된 앱을 교체합니다",
+              })}
             {s.phase === "applied" &&
               !s.verified &&
               button("동작 확인 완료", "confirm", { primary: true })}
@@ -58,16 +83,7 @@ export function UpdateCard({ s, act }: { s: AppState; act: Act }) {
               button("설치된 버전으로 되돌리기", "revert", {
                 title: "다음 실행부터 설치된 앱의 버전으로 시작합니다",
               })}
-            <label className="switch">
-              <input
-                type="checkbox"
-                checked={s.autoCheck}
-                onChange={() => act("watch")}
-              />
-              <span title="작업 응답 후 변경이 있으면 별도 사본에서 검사합니다">
-                자동 검증
-              </span>
-            </label>
+            {toggle}
           </>
         )
       )}

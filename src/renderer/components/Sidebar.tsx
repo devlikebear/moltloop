@@ -22,7 +22,8 @@ export function Sidebar({
 }) {
   // Lanes stay as they are while a new version is checked or reviewed.
   const held =
-    s.preview || ["checking", "preview", "applying"].includes(s.phase);
+    s.preview ||
+    ["checking", "preview", "applying", "installing"].includes(s.phase);
   return (
     <nav className="sidebar" aria-label="작업 목록">
       <div className="bar drag">

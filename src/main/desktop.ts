@@ -242,6 +242,8 @@ export function open(host: Host, store: string) {
   return {
     win,
     build,
+    // Work of this window that closing it would lose.
+    engaged: (): boolean => starting || !!refining || !!matching,
     load: () =>
       win.loadFile(join(import.meta.dirname, "../renderer/index.html")),
     details: (): WindowDetails => ({

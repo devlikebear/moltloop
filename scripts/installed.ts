@@ -1,8 +1,12 @@
 // The installed app updates itself: packaged, opened like from Finder (in "/"),
 // it finds its source, switches to a new version without ending the session,
 // and starts that version at the next launch.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,12 +20,13 @@ import type { Page } from "playwright";
 import { fingerprint } from "../src/main/build-id";
 import { snapshot } from "../src/main/update";
 import { launch, offScreen } from "./launch";
+import { trim } from "./trim";
 const executablePath = resolve(
   process.argv[2] ?? "release/check/mac-arm64/Moltloop.app",
   "Contents/MacOS/Moltloop",
 );
 const source = realpathSync(snapshot(process.cwd()).dir);
-const work = mkdtempSync(join(tmpdir(), "molt-installed-"));
+const work = realpathSync(mkdtempSync(join(tmpdir(), "molt-installed-")));
 const data = join(work, "profile");
 const bin = join(work, "bin");
 mkdirSync(data);
@@ -51,9 +56,12 @@ const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });
 const errors: string[] = [];
 // Every launch uses the same profile, as the installed app does.
-async function open(check: (p: Page, app: App) => Promise<void>) {
+async function open(
+  check: (p: Page, app: App) => Promise<void>,
+  exe = executablePath,
+) {
   const app = await launch({
-    executablePath,
+    executablePath: exe,
     cwd: "/",
     args: ["--user-data-dir=" + data],
     env: {
@@ -164,3 +172,149 @@ await open(async (p) => {
 await open((p) => build(p, installed));
 assert.deepEqual(errors, []);
 console.log("PASS installed app updates itself", work);
+// A finished goal that changed startup code and dependencies: packaged by
+// itself, installed only once the person agrees. The app replaced here is a
+// copy in the work folder.
+const target = join(work, "Applications", "Moltloop.app");
+const exe = join(target, "Contents/MacOS/Moltloop");
+const run = (file: string, ...args: string[]) =>
+  execFileSync(file, args, { encoding: "utf8" }).trim();
+mkdirSync(join(work, "Applications"));
+run("ditto", resolve(executablePath, "../../.."), target);
+const asar = () =>
+  createHash("sha256")
+    .update(readFileSync(join(target, "Contents/Resources/app.asar")))
+    .digest("hex");
+// No certificate, so the package is signed ad hoc like the one under test, and
+// an npm that puts the packages in place without the network.
+writeFileSync(
+  join(bin, "security"),
+  "#!/bin/sh\necho '     0 valid identities found'\n",
+  { mode: 0o755 },
+);
+writeFileSync(
+  join(bin, "npm"),
+  `#!/bin/sh
+if [ "$1" != ci ]; then exec ${JSON.stringify(run("which", "npm"))} "$@"; fi
+echo "$PWD" >> ${JSON.stringify(join(work, "npm"))}
+cp -Rc ${JSON.stringify(realpathSync("node_modules"))} node_modules
+cp package-lock.json node_modules/.package-lock.json
+`,
+  { mode: 0o755 },
+);
+const before = asar();
+{
+  const app = await launch({
+    executablePath: exe,
+    cwd: "/",
+    args: ["--user-data-dir=" + data],
+    env: {
+      ...process.env,
+      MOLTLOOP_HOME: work,
+      PATH: bin + ":" + process.env.PATH,
+    },
+  });
+  const p = await app.firstWindow();
+  p.setDefaultTimeout(12000);
+  try {
+    const answer = (response: number) =>
+      app.evaluate(({ dialog }, response) => {
+        dialog.showMessageBoxSync = () => 0;
+        dialog.showMessageBox = (async (...args: unknown[]) => {
+          (globalThis as Record<string, unknown>).asked = args.at(-1);
+          return { response };
+        }) as never;
+      }, response);
+    await answer(0);
+    await build(p, installed);
+    await start(p);
+    execFileSync(process.execPath, ["-e", trim], { cwd: source });
+    const boot = join(source, "src/main/bootstrap.ts");
+    writeFileSync(
+      boot,
+      readFileSync(boot, "utf8") + "\nprocess.env.MOLT_REINSTALLED = '1';\n",
+    );
+    const lock = join(source, "package-lock.json");
+    const json = JSON.parse(readFileSync(lock, "utf8"));
+    json.packages["node_modules/molt-new"] = { version: "1.0.0", dev: true };
+    writeFileSync(lock, JSON.stringify(json));
+    await p.getByPlaceholder(/추가 지시/).fill("go on");
+    await p.getByText(/즉시 전송/).click();
+    const install = button(p, "설치하고 다시 시작");
+    const refused = p.locator('.notice[data-tone="bad"]');
+    await Promise.race([
+      install.waitFor({ timeout: 240000 }),
+      refused.waitFor({ timeout: 240000 }).then(async () => {
+        throw Error(await refused.innerText());
+      }),
+    ]);
+    await p.screenshot({ path: join(work, "install.png"), scale: "css" });
+    assert.equal(
+      readFileSync(join(work, "npm"), "utf8").trim().split("\n").length,
+      1,
+    );
+    // Offered, not done; a refusal changes nothing either.
+    assert.equal(asar(), before);
+    await install.click();
+    await p.waitForTimeout(1000);
+    assert.match(
+      await app.evaluate(() =>
+        JSON.stringify((globalThis as Record<string, unknown>).asked),
+      ),
+      /실행 중인 세션 1개가 종료됩니다/,
+    );
+    assert.equal(asar(), before);
+    assert.equal(await p.locator(".lane[data-active]").count(), 1);
+    assert.equal(
+      existsSync(join(work, "Applications/Moltloop.previous.app")),
+      false,
+    );
+    await answer(1);
+    const closed = app.waitForEvent("close", { timeout: 60000 });
+    await install.click().catch(() => {});
+    await closed;
+  } catch (e) {
+    console.log(
+      (
+        await p
+          .locator("body")
+          .innerText()
+          .catch(() => "")
+      ).slice(0, 900),
+    );
+    await app.close().catch(() => {});
+    throw e;
+  }
+}
+assert.notEqual(asar(), before);
+// It opens again by itself, and then drops the app it replaced.
+const pids = () => {
+  try {
+    return run("pgrep", "-f", "^" + exe)
+      .split("\n")
+      .map(Number);
+  } catch {
+    return [];
+  }
+};
+const self = () => JSON.parse(readFileSync(join(data, "self.json"), "utf8"));
+const until = Date.now() + 30000;
+while (
+  !pids().length ||
+  self().install ||
+  existsSync(join(work, "Applications/Moltloop.previous.app"))
+) {
+  assert.ok(Date.now() < until, "the new app did not open");
+  await delay(200);
+}
+for (const pid of pids()) process.kill(pid);
+while (pids().length) {
+  assert.ok(Date.now() < until + 10000, "the new app did not quit");
+  await delay(200);
+}
+await open(async (p) => {
+  await build(p, fingerprint(source));
+  assert.equal(await button(p, "설치하고 다시 시작").count(), 0);
+}, exe);
+assert.deepEqual(errors, []);
+console.log("PASS finished goal reinstalls the app", work);

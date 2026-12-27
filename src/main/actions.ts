@@ -28,6 +28,7 @@ export const UPDATES = new Set<ActName>([
   "revert",
   "confirm",
   "cancel",
+  "install",
 ]);
 // Still allowed while a new version is being checked or reviewed.
 export const UNLOCKED = new Set<ActName>([
@@ -103,6 +104,7 @@ export function actions(tools: Tools): Partial<Record<ActName, Handler>> {
     note({ text }) {
       if (text.trim()) host.session.memory.record("decision", text);
     },
+    clear: () => host.hush(),
     copy: () => clipboard.writeText(host.session.memory.handoff()),
     stop: () => host.session.stop(),
     toggle: () => host.session.toggleAuto(),

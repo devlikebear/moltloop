@@ -59,6 +59,16 @@ export function Notices({
           설치하고 로그인한 뒤 Moltloop를 다시 여세요.
         </Notice>
       )}
+      {s.missing && (
+        <Notice tone="ask">
+          <b>빠지는 변경 있음</b> · {s.missing}
+        </Notice>
+      )}
+      {s.info && (
+        <Notice tone="info" close={() => act("clear")}>
+          {s.info}
+        </Notice>
+      )}
       {s.failure && <Notice>{s.failure}</Notice>}
       {s.active && s.mood === "starting" && (
         <Notice tone="info">

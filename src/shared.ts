@@ -301,6 +301,7 @@ export type ActName =
   | "revert"
   | "confirm"
   | "cancel"
+  | "install"
   | "lane"
   | "lane-close"
   | "lane-new"
@@ -358,6 +359,14 @@ export type AppState = WindowDetails & {
   phase: string;
   label: string;
   failure: string;
+  // News about versions that is no error.
+  info: string;
+  // Changes the shown candidate, or else the version in use, lacks.
+  missing: string;
+  // The commit the version in use was made from, "" for the source folder.
+  from: string;
+  // A packaged version waits to replace the installed app.
+  install: boolean;
   target: string;
   changed: string[];
   autoCheck: boolean;

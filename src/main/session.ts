@@ -18,6 +18,7 @@ import {
   type Workspace,
 } from "./finish";
 import { approval, external } from "./finish";
+import type { Result } from "./candidate";
 import { evidence, landed, publish, remoteBase, reverified } from "./publish";
 import {
   PUBLICATION_STEPS,
@@ -312,8 +313,9 @@ export class Session {
     this.suggest = !this.suggest;
     if (!this.suggest) this.cancel();
   }
-  // ended: the goal finished by its wrap-up policy and the session closed.
-  onBoundary?: (ended?: boolean) => void;
+  // A response ended with DONE or BLOCKED, or the goal finished by its wrap-up
+  // policy: what it left, for this app to update itself from.
+  onBoundary?: (result: Result) => void;
   // Time for the Stop hook's answer to reach Claude Code before a finished
   // goal's session is closed and its worktree removed.
   static closeDelay = 500;
@@ -475,7 +477,8 @@ export class Session {
       action === "blocked"
         ? (last.match(/^BLOCKED:[ \t]*(.+)$/m)?.[1] ?? "")
         : "";
-    if (action !== "paused") this.onBoundary?.();
+    if (action !== "paused")
+      this.onBoundary?.({ done: action === "review", finish: "off" });
     if (action === "review") {
       this.settled = settled;
       this.memory.finish(settled);
@@ -698,7 +701,14 @@ export class Session {
       this.memory.finish(this.status);
       this.memory.record("state", this.status);
       this.running = false;
-      this.onBoundary?.(true);
+      const { merge, number } = this.memory.publication ?? {};
+      this.onBoundary?.({
+        done: true,
+        finish,
+        // What was merged, or else the commit that was verified.
+        commit: merge ?? head,
+        ...(number ? { pr: number, repo: ws.repo } : {}),
+      });
     } catch (e) {
       const why = (e as Error).message.split("\n")[0].slice(0, 200);
       this.status = [

@@ -113,7 +113,7 @@
 .update:is([data-phase="preview"], [data-phase="applied"]) {
   background: var(--accent-soft);
 }
-.update > :is(p, details) {
+.update > :is(p, details, small) {
   flex-basis: 100%;
 }
 .update p {

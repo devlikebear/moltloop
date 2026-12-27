@@ -220,16 +220,13 @@ try {
   await box(p).fill("continue test");
   await btn(p, "파일 첨부").click();
   await p.locator(".chips li").nth(1).waitFor();
-  const q = await opened(p, next);
-  await q
-    .getByText(/미리보기$/)
-    .first()
-    .waitFor();
-  await btn(q, "기억 보기 v2").waitFor();
+  // Lanes can still be shown while the check runs.
   await select(p, "parallel");
   await select(p, "molt-version-");
-  await btn(q, "적용 후 이어가기").click();
+  // A finished goal's version is applied without a button.
+  const q = await opened(p, next);
   await q.getByText("사용 창 검증 대기 v2").waitFor();
+  await btn(q, "기억 보기 v2").waitFor();
   assert.equal(await q.locator(".lane[data-active]").count(), 2);
   await select(q, "parallel");
   assert.equal(await box(q).inputValue(), "other unsent draft");
@@ -312,3 +309,4 @@ try {
 } finally {
   await instance.close();
 }
+await import("./self");
