@@ -1,3 +1,4 @@
+import { DEFAULT } from "../../models";
 import { useCallback, useState } from "react";
 import { providerFor, type AppState, type Turn } from "../../shared";
 import { useFiles } from "./useFiles";
@@ -14,6 +15,7 @@ export function useForm(
   const [data, set] = useState({
     provider: providerFor(saved, s.lastProvider),
     picked: !!saved?.picked,
+    models: saved?.models ?? {},
     goal: saved?.goal ?? "",
     message: saved?.message ?? "",
     note: saved?.note ?? "",
@@ -48,6 +50,16 @@ export function useForm(
     goalFiles: goalFiles.list,
     promptFiles: promptFiles.list,
   });
-  return { ...data, patch, goalFiles, promptFiles, flush };
+  const tuningFor = (p: typeof data.provider) =>
+    data.models[p] ?? s.lastModels?.[p] ?? DEFAULT;
+  return {
+    ...data,
+    tuningFor,
+    tuning: tuningFor(data.provider),
+    patch,
+    goalFiles,
+    promptFiles,
+    flush,
+  };
 }
 export type Form = ReturnType<typeof useForm>;

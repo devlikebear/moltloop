@@ -1,3 +1,4 @@
+import type { Tuning } from "../../models";
 import { useEffect, useState } from "react";
 import {
   PRODUCT,
@@ -25,6 +26,7 @@ export function ProjectPicker({
   act,
   goal,
   provider,
+  tuning,
   picked,
   finding,
   find,
@@ -41,6 +43,7 @@ export function ProjectPicker({
   act: Act;
   goal: string;
   provider: Provider;
+  tuning: Tuning;
   // Chosen by the person, so it goes along to the project.
   picked: boolean;
   finding: Finding | undefined;
@@ -86,6 +89,7 @@ export function ProjectPicker({
       const r = await window.loop.project("suggest", s.scope, {
         goal: text,
         provider,
+        tuning,
       });
       find((f) =>
         f?.phase !== "finding"
@@ -122,6 +126,7 @@ export function ProjectPicker({
         choice,
         goal: topic.trim() || goal.trim(),
         provider: picked ? provider : undefined,
+        tuning: picked ? tuning : undefined,
       });
       find(undefined);
     } catch (e) {

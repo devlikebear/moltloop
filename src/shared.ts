@@ -1,3 +1,4 @@
+import type { Models, Catalog } from "./models";
 // Consecutive unattended steps (Stop continuations, accepted suggestions,
 // error retries) allowed before Moltloop waits for a person again.
 export const LIMIT = 5;
@@ -146,6 +147,7 @@ export type Draft = {
   promptFiles: string[];
   // Absent in drafts from before the choice: Claude Code.
   provider?: string;
+  models?: Models;
   // The person picked it; otherwise it came from the project's default.
   picked?: boolean;
   // Goal refinement conversation, kept until the goal starts.
@@ -366,6 +368,7 @@ export type ActName =
 // The window's own part of the state: which CLIs are installed and the last error.
 export type WindowDetails = {
   installed: Record<Provider, boolean>;
+  codexCatalog?: Catalog;
   error: string;
   busy: boolean;
 };
@@ -395,6 +398,7 @@ export type AppState = WindowDetails & {
   provider: Provider;
   // What this folder's goals used last: the default for a new goal.
   lastProvider: Provider;
+  lastModels?: Models;
   // How the current goal ended, or "" while work remains.
   finished: string;
   contract: Contract;

@@ -1,3 +1,5 @@
+import { tuningFor } from "../models";
+import { catalog } from "./codex";
 import { BrowserWindow, dialog, nativeTheme } from "electron";
 import { join } from "node:path";
 import { background, keepOff } from "./background";
@@ -17,6 +19,7 @@ import type { Host } from "./index";
 export const sourceHashes = __SOURCE_HASHES__;
 export const build = __BUILD_ID__;
 export function open(host: Host, store: string) {
+  const codexCatalog = catalog();
   const win = new BrowserWindow({
     show: false,
     width: 1240,
@@ -80,6 +83,7 @@ export function open(host: Host, store: string) {
       paths: unknown,
       terms: unknown,
       provider: unknown,
+      tuning: unknown,
     ) => {
       if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
       assertScope(key, host.scope());
@@ -97,6 +101,7 @@ export function open(host: Host, store: string) {
           job.signal,
           contract(terms),
           providerOf(provider),
+          tuningFor(providerOf(provider), tuning),
         );
       } finally {
         if (refining === job) refining = undefined;
@@ -130,7 +135,11 @@ export function open(host: Host, store: string) {
       if (action === "suggest") {
         // Every recent folder is a candidate, registered or not.
         for (const path of host.recent()) remember(path);
-        const p = (payload ?? {}) as { goal?: unknown; provider?: unknown };
+        const p = (payload ?? {}) as {
+          goal?: unknown;
+          provider?: unknown;
+          tuning?: unknown;
+        };
         matching?.abort();
         const job = new AbortController();
         matching = job;
@@ -138,7 +147,10 @@ export function open(host: Host, store: string) {
           return await suggest(
             clip(p.goal, 4000),
             projects.list(),
-            askWith(providerOf(p.provider)),
+            askWith(
+              providerOf(p.provider),
+              tuningFor(providerOf(p.provider), p.tuning),
+            ),
             job.signal,
           );
         } finally {
@@ -150,14 +162,21 @@ export function open(host: Host, store: string) {
           choice?: unknown;
           goal?: unknown;
           provider?: unknown;
+          tuning?: unknown;
         };
+        const selected = providerOf(p.provider);
+        const models =
+          p.provider === undefined || p.tuning === undefined
+            ? undefined
+            : { [selected]: tuningFor(selected, p.tuning) };
         const goal = clip(p.goal, 8000);
         const project = apply(projects, choice(p.choice));
         if (goal.trim()) projects.touch(project.root, goal);
         host.project(
           project.root,
           goal,
-          p.provider === undefined ? undefined : providerOf(p.provider),
+          p.provider === undefined ? undefined : selected,
+          models,
         );
         return project;
       }
@@ -259,6 +278,7 @@ export function open(host: Host, store: string) {
     load: () =>
       win.loadFile(join(import.meta.dirname, "../renderer/index.html")),
     details: (): WindowDetails => ({
+      codexCatalog,
       installed: {
         claude: !!agentOf("claude").binary(),
         codex: !!agentOf("codex").binary(),

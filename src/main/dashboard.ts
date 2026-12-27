@@ -1,3 +1,4 @@
+import { readSelection, selectionLabel, type Models } from "../models";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { ending, historyFile, parseHistory, type Entry } from "./memory";
@@ -71,20 +72,33 @@ export function summarize(rows: Entry[]): TaskSummary[] {
 }
 // What a folder's goals used last, over all of its lanes. A goal recorded
 // before there was a choice ran with Claude Code.
-export function lastProvider(dir: string, root: string): Provider {
-  let last: Provider = "claude",
+export function projectDefaults(dir: string, root: string) {
+  let provider: Provider = "claude",
     time = "";
+  const models: Models = {},
+    times: Partial<Record<Provider, string>> = {};
   for (let slot = 0; slot < MAX_SLOT; slot++) {
     const file = historyFile(dir, root, slot);
     if (!existsSync(file)) continue;
-    const use = parseHistory(readFileSync(file, "utf8")).rows.findLast(
-      (r) => r.kind === "goal" || r.kind === "provider",
-    );
-    if (!use || use.time < time) continue;
-    time = use.time;
-    last = providerOf(use.kind === "provider" ? use.text : undefined);
+    for (const row of parseHistory(readFileSync(file, "utf8")).rows) {
+      if (
+        (row.kind === "goal" || row.kind === "provider") &&
+        row.time >= time
+      ) {
+        time = row.time;
+        provider = providerOf(row.kind === "provider" ? row.text : undefined);
+      }
+      if (row.kind !== "model") continue;
+      const entry = readSelection(row.text);
+      if (!entry || row.time < (times[entry.provider] ?? "")) continue;
+      times[entry.provider] = row.time;
+      models[entry.provider] = entry.tuning;
+    }
   }
-  return last;
+  return { provider, models };
+}
+export function lastProvider(dir: string, root: string) {
+  return projectDefaults(dir, root).provider;
 }
 // Draft keys are scopeKey(root, task, slot): [root, task] or [root, task, slot].
 export function parseDraftKey(key: string) {
@@ -297,11 +311,13 @@ export class Scanner {
           time,
           kind,
           text:
-            kind === "publication"
-              ? publicationText(text)
-              : kind === "provider"
-                ? PRODUCT[providerOf(text)]
-                : text,
+            kind === "model"
+              ? selectionLabel(text)
+              : kind === "publication"
+                ? publicationText(text)
+                : kind === "provider"
+                  ? PRODUCT[providerOf(text)]
+                  : text,
         })),
     } satisfies BoardRecord;
   }

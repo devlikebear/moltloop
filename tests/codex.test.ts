@@ -220,3 +220,72 @@ test("strict closes nested objects and keeps the rest", () => {
     },
   });
 });
+
+test.each(["claude", "codex"] as const)(
+  "%s uses the same model and effort for suggestions and refinement",
+  async (provider) => {
+    const tuning = {
+      model: provider === "claude" ? "sonnet" : "test-codex",
+      effort: "high",
+    };
+    const expected = [
+      "--model",
+      tuning.model,
+      ...(provider === "claude"
+        ? ["--effort", "high"]
+        : ["-c", 'model_reasoning_effort="high"']),
+    ];
+    const signal = new AbortController().signal;
+    process.env.OUT = out();
+    const answerWith = (value: object) =>
+      provider === "codex"
+        ? codex(`answer(${JSON.stringify(value)})`)
+        : cli(
+            "claude",
+            RECORD +
+              `process.stdin.on('end',()=>{save();console.log(JSON.stringify({type:'result',subtype:'success',structured_output:${JSON.stringify(value)}}))})`,
+          );
+    answerWith({ project: "", name: "test", reason: "new" });
+    await suggest("goal", [], askWith(provider, tuning), signal);
+    expect(seen().args).toEqual(expect.arrayContaining(expected));
+    answerWith(GOOD);
+    await refine(
+      dir,
+      [{ role: "user", text: "idea" }],
+      "",
+      [],
+      signal,
+      undefined,
+      provider,
+      tuning,
+    );
+    expect(seen().args).toEqual(expect.arrayContaining(expected));
+  },
+);
+
+test("the local catalog uses visible model IDs and their supported levels only", async () => {
+  const { catalog } = await import("../src/main/codex");
+  const file = join(dir, "models_cache.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      models: [
+        {
+          slug: "demo",
+          visibility: "list",
+          supported_reasoning_levels: [
+            { effort: "high" },
+            { effort: "low" },
+            { effort: "bogus" },
+          ],
+        },
+        { slug: "secret", visibility: "hide" },
+        { slug: "--help", visibility: "list" },
+        null,
+      ],
+    }),
+  );
+  expect(catalog(dir)).toEqual([{ id: "demo", levels: ["low", "high"] }]);
+  writeFileSync(file, "bad");
+  expect(catalog(dir)).toEqual([]);
+});

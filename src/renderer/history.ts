@@ -1,3 +1,4 @@
+import { selectionLabel } from "../models";
 import {
   finishPolicy,
   PRODUCT,
@@ -20,6 +21,7 @@ const LABELS: Record<string, string> = {
   contract: "조건",
   workspace: "작업 폴더",
   provider: "실행 도구",
+  model: "모델 · 추론 강도",
   state: "상태",
   tool: "도구",
 };
@@ -36,6 +38,7 @@ export type Chapter = { task: number; goal: string; items: Item[] };
 function words({ kind, text }: HistoryEntry) {
   if (kind === "goal" || kind === "instruction") return stripAttached(text);
   if (kind === "publication") return publicationText(text);
+  if (kind === "model") return selectionLabel(text);
   if (kind === "provider") return PRODUCT[providerOf(text)];
   if (kind !== "contract" && kind !== "workspace") return text;
   try {

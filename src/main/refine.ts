@@ -1,3 +1,4 @@
+import type { Tuning } from "../models";
 import { parseResultEvent, structuredFrom } from "./claude";
 import { agentOf } from "./provider";
 import {
@@ -145,8 +146,10 @@ export async function refine(
   signal: AbortSignal,
   terms?: Contract,
   provider: Provider = "claude",
+  tuning?: Tuning,
 ) {
   const out = await agentOf(provider).ask({
+    tuning,
     prompt: prompt(conversation, draft, paths, terms, provider),
     cwd: root,
     signal,

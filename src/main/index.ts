@@ -1,3 +1,4 @@
+import type { Models } from "../models";
 import { app, dialog, Notification, type BrowserWindow } from "electron";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
@@ -19,6 +20,7 @@ import { Projects } from "./projects";
 import {
   classify,
   lastProvider,
+  projectDefaults,
   parseDraftKey,
   Scanner,
   MAX_SLOT,
@@ -340,12 +342,15 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   const ownTask = () => ownLane()?.session;
   // Read again only when the window starts a new composer (a new scope or
   // epoch), not on every status change.
-  let used: { key: string; provider: Provider } | undefined;
+  let used: { key: string; provider: Provider; models: Models } | undefined;
   function lastUsed() {
     const key = scope() + epoch;
     if (used?.key !== key)
-      used = { key, provider: lastProvider(store, current().root) };
-    return used.provider;
+      used = {
+        key,
+        ...projectDefaults(store, current().root),
+      };
+    return used;
   }
   const homeScope = () => {
     const lane = ownLane();
@@ -419,7 +424,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         goal: session.memory.goal,
         finished: session.memory.finished,
         provider: session.provider,
-        lastProvider: lastUsed(),
+        lastProvider: lastUsed().provider,
+        lastModels: lastUsed().models,
         contract: session.memory.contract,
         ...view.details(),
         build: view.build,
@@ -1228,14 +1234,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     // chosen, and put the goal into that folder's composer. A folder whose
     // lane is running gets this lane too: lanes may share a folder. picked:
     // the provider the person chose, if any, over the folder's default.
-    project(root: string, goal: string, picked?: Provider) {
+    project(root: string, goal: string, picked?: Provider, models?: Models) {
       const before = scope();
       const open = lanes.find(root);
       if (open && !open.pty) lanes.select(open.id);
       else lanes.move(root);
       choose(root);
       if (goal.trim())
-        drafts.write(scope(), goal, lastProvider(store, root), picked);
+        drafts.write(scope(), goal, lastProvider(store, root), picked, models);
       else drafts.carry(before, scope());
       replay();
     },

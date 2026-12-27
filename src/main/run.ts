@@ -1,3 +1,4 @@
+import type { Tuning } from "../models";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ export const lookup = (name: string) =>
     .find((p) => existsSync(p));
 // One stateless question to a CLI that answers in schema.
 export type Question = {
+  tuning?: Tuning;
   prompt: string;
   cwd: string;
   signal: AbortSignal;

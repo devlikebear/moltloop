@@ -1,3 +1,4 @@
+import { tuningFor } from "../models";
 import { clipboard, dialog, type BrowserWindow } from "electron";
 import { existsSync, realpathSync } from "node:fs";
 import { agentOf } from "./provider";
@@ -141,6 +142,11 @@ async function run(
     const picked = (extra as { provider?: unknown } | undefined)?.provider;
     const provider: Provider =
       resume && picked === undefined ? memory.provider : providerOf(picked);
+    const rawTuning = (extra as { tuning?: unknown } | undefined)?.tuning;
+    const tuning =
+      resume && rawTuning === undefined && memory.provider === provider
+        ? memory.tuning
+        : tuningFor(provider, rawTuning);
     const agent = agentOf(provider);
     // Before a worktree is made or the composer is emptied. Never another CLI
     // in its place.
@@ -223,7 +229,7 @@ async function run(
     if (!memory.goal)
       throw Error("이어서 실행할 목표가 없습니다. 새 목표를 시작하세요");
     if (!agent.binary()) throw Error(agent.missing);
-    memory.use(provider);
+    memory.use(provider, tuning);
     host.resetTerminal();
     await session.open(where ?? root, resume);
   } finally {

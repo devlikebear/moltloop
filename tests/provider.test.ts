@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { Memory } from "../src/main/memory";
 import { Session } from "../src/main/session";
 import { Drafts } from "../src/main/drafts";
-import { lastProvider } from "../src/main/dashboard";
+import { lastProvider, projectDefaults } from "../src/main/dashboard";
 import { LIMIT } from "../src/main/goal";
 import { agentOf } from "../src/main/provider";
 import { prepare } from "../src/main/finish";
@@ -469,4 +469,64 @@ test("Codex: an approval request waits for the person until a tool runs", () => 
   expect(s.mood).toBe("attention");
   s.hook({ event: "PostToolUse", tool: "Bash" });
   expect(s.mood).toBe("working");
+});
+
+test.each(["claude", "codex"] as const)(
+  "%s launch and resume retain the selected model and effort",
+  async (provider) => {
+    const tuning = {
+      model: provider === "claude" ? "opus" : "test-codex",
+      effort: "high",
+    };
+    const app = launch();
+    await app.start("goal", { provider, tuning });
+    const flags = [
+      "--model",
+      tuning.model,
+      ...(provider === "claude"
+        ? ["--effort", "high"]
+        : ["-c", 'model_reasoning_effort="high"']),
+    ];
+    expect(command().args).toEqual(expect.arrayContaining(flags));
+    exit?.();
+    await launch().resume();
+    expect(command().args).toEqual(expect.arrayContaining(flags));
+  },
+);
+test("invalid model or effort fails before a goal is recorded", async () => {
+  const app = launch();
+  for (const tuning of [
+    { model: "--help", effort: "" },
+    { model: "opus", effort: "ultra" },
+  ]) {
+    expect(await app.start("bad", { provider: "claude", tuning })).toBe(false);
+  }
+  expect(app.session.memory.task).toBe(0);
+  expect(fake.spawn).not.toHaveBeenCalled();
+});
+test("project defaults retain both providers across lanes without leaking to another folder", () => {
+  const lastModels = (dir: string, root: string) =>
+    projectDefaults(dir, root).models;
+  const a = { model: "sonnet", effort: "medium" },
+    b = { model: "test-codex", effort: "high" };
+  const m = new Memory(store, "/p");
+  m.start("one");
+  m.use("claude", a);
+  const n = new Memory(store, "/p", 1);
+  n.start("two", undefined, undefined, "codex");
+  n.use("codex", b);
+  expect(lastModels(store, "/p")).toEqual({ claude: a, codex: b });
+  expect(lastModels(store, "/else")).toEqual({});
+  m.start("reset");
+  m.use("claude", { model: "", effort: "" });
+  expect(lastModels(store, "/p").claude).toEqual({ model: "", effort: "" });
+});
+
+test("accepting a project suggestion keeps its other provider's draft selection", () => {
+  const drafts = new Drafts(join(store, "drafts.json"));
+  const claude = { model: "sonnet", effort: "medium" };
+  const codex = { model: "demo", effort: "low" };
+  drafts.write("scope", "idea", "claude", "claude", { claude });
+  drafts.write("scope", "next", "claude", "codex", { codex });
+  expect(drafts.get("scope")?.models).toEqual({ claude, codex });
 });

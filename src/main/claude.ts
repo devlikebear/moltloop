@@ -1,3 +1,4 @@
+import { modelArgs, type Tuning } from "../models";
 import { INSTALL } from "../shared";
 import { events, lookup, run, type Question, type Run } from "./run";
 export const binary = () => lookup("claude");
@@ -38,6 +39,7 @@ export function parseStructuredResult(
 }
 export type RunOptions<T> = Omit<Run<T>, "file" | "args"> & {
   // Comma separated tool names; "" disables every tool.
+  tuning?: Tuning;
   tools?: string;
   allowedTools?: string;
   schema?: object;
@@ -46,6 +48,7 @@ export function runClaude<T>(options: RunOptions<T>) {
   const file = binary();
   if (!file) return Promise.reject(Error(MISSING));
   const args = ["-p", "--verbose", "--output-format", "stream-json"];
+  args.push(...modelArgs("claude", options.tuning));
   args.push("--tools", options.tools ?? "");
   if (options.allowedTools !== undefined)
     args.push("--allowedTools", options.allowedTools);

@@ -84,6 +84,7 @@ export function useGoal({
         f.goalFiles.list,
         chat.length ? terms : { criteria: [], checks: [], allow: [] },
         provider,
+        f.tuning,
       );
       f.patch({
         chat: [
@@ -118,7 +119,15 @@ export function useGoal({
         f.goal,
         fresh ? f.goalFiles.list : [],
         s.scope,
-        fresh ? { ...terms, consent: f.consent, provider } : { provider: by },
+        fresh
+          ? { ...terms, consent: f.consent, provider, tuning: f.tuning }
+          : {
+              provider: by,
+              tuning:
+                by && (f.models[by] || by !== s.provider)
+                  ? f.tuningFor(by)
+                  : undefined,
+            },
       )
       .catch((e) => report(reason(e)));
     lock(false);

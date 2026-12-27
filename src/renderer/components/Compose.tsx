@@ -82,6 +82,13 @@ export function Compose({
           <ProviderPicker
             s={s}
             value={f.provider}
+            tuning={f.tuning}
+            change={(tuning) =>
+              f.patch({
+                models: { ...f.models, [f.provider]: tuning },
+                picked: true,
+              })
+            }
             set={(provider) => f.patch({ provider, picked: true })}
             locked={g.locked || s.busy || s.preview || !!finding}
           />
@@ -91,6 +98,7 @@ export function Compose({
             goal={f.goal}
             provider={f.provider}
             picked={f.picked}
+            tuning={f.tuning}
             finding={finding}
             find={find}
             lead={lead === "folder"}

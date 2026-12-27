@@ -1,3 +1,4 @@
+import type { Tuning } from "../models";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   ActName,
@@ -22,13 +23,18 @@ function project(action: "list", scope: string): Promise<ProjectList>;
 function project(
   action: "suggest",
   scope: string,
-  payload: { goal: string; provider: Provider },
+  payload: { goal: string; provider: Provider; tuning: Tuning },
 ): Promise<ProjectSuggestion>;
 function project(
   action: "use",
   scope: string,
   // provider: only one the person picked; without it the project's default.
-  payload: { choice: ProjectChoice; goal: string; provider?: Provider },
+  payload: {
+    choice: ProjectChoice;
+    goal: string;
+    provider?: Provider;
+    tuning?: Tuning;
+  },
 ): Promise<ProjectSummary>;
 function project(action: string, scope: string, payload?: unknown) {
   return ipcRenderer.invoke("project", action, scope, payload);
@@ -73,8 +79,18 @@ const api = {
     files: string[],
     terms: RefineTerms,
     provider: Provider,
+    tuning: Tuning,
   ): Promise<RefineResult> =>
-    ipcRenderer.invoke("refine", scope, chat, draft, files, terms, provider),
+    ipcRenderer.invoke(
+      "refine",
+      scope,
+      chat,
+      draft,
+      files,
+      terms,
+      provider,
+      tuning,
+    ),
   refineCancel: () => ipcRenderer.send("refine-cancel"),
   history: (scope: string): Promise<HistoryEntry[]> =>
     ipcRenderer.invoke("history", scope),

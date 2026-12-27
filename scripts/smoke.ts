@@ -1069,6 +1069,7 @@ if(args[0]==='exec'){
  if(mode==='bad'){for(const e of [{type:'item.completed',item:{type:'agent_message',text:'not json'}},{type:'turn.completed'}])console.log(JSON.stringify(e));return}
  let input='';process.stdin.setEncoding('utf8').on('data',s=>input+=s).on('end',()=>{
   const match=input.startsWith('Pick the project folder')
+  fs.writeFileSync(out+(match?'/suggest-args.json':'/refine-args.json'),JSON.stringify(args))
   fs.writeFileSync(out+(match?'/match.txt':'/refine.txt'),input)
   const turns=(input.match(/^\\[Person\\]/gm)||[]).length
   const answer=match
@@ -1124,6 +1125,11 @@ process.stdin.on('data',chunk=>{
   const read = (name: string) => readFileSync(join(out, name), "utf8");
   // Only the stand-ins are found: node beside them, no login shell folders.
   symlinkSync(process.execPath, join(bin, "node"));
+  const checkModel = (file: string) => {
+    const args: string[] = JSON.parse(read(file));
+    assert.equal(args[args.indexOf("--model") + 1], "smoke-codex");
+    assert.ok(args.includes('model_reasoning_effort="high"'));
+  };
   for (const phase of ["choose", "run", "again"]) {
     const app = await launch({
       cwd: project,
@@ -1145,6 +1151,15 @@ process.stdin.on('data',chunk=>{
       });
       const claude = p.getByRole("radio", { name: /Claude Code/ });
       const codex = p.getByRole("radio", { name: /Codex/ });
+      const model = p.getByLabel("모델", { exact: true });
+      const effort = p.getByLabel("추론 강도", { exact: true });
+      const verifyModel = async () => {
+        assert.equal(
+          await p.getByLabel("모델 ID", { exact: true }).inputValue(),
+          "smoke-codex",
+        );
+        assert.equal(await effort.inputValue(), "high");
+      };
       // The person answers the stand-in's approval request in the terminal.
       const approve = async () => {
         await p.locator(".notice", { hasText: "권한 확인 필요" }).waitFor();
@@ -1167,6 +1182,7 @@ process.stdin.on('data',chunk=>{
         rmSync(join(out, "args.json"));
         await p.getByRole("button", { name: "이어서 실행" }).click();
         await approve();
+        checkModel("args.json");
         assert.match(read("args.json"), /Resume the current goal/);
         assert.match(read("context.txt"), /codex plain goal/);
         assert.ok(!existsSync(join(out, "claude-called")), "claude was called");
@@ -1178,7 +1194,13 @@ process.stdin.on('data',chunk=>{
         await create(p);
         // Claude Code is the default; the choice alone is kept.
         assert.ok(await claude.isChecked());
+        await model.selectOption("sonnet");
+        await effort.selectOption("medium");
         await codex.check();
+        assert.equal(await model.inputValue(), "");
+        await model.selectOption("*");
+        await p.getByLabel("모델 ID", { exact: true }).fill("smoke-codex");
+        await effort.selectOption("high");
         await p.getByRole("button", { name: "바꾸기" }).click();
         await p.getByRole("button", { name: "Codex 추천" }).waitFor();
         // Saved after the pause in input.
@@ -1196,6 +1218,7 @@ process.stdin.on('data',chunk=>{
         await p.getByLabel("새 프로젝트 이름").inputValue(),
         "codex new",
       );
+      checkModel("suggest-args.json");
       assert.match(read("match.txt"), /codex topic$/);
       await p.getByRole("button", { name: "취소", exact: true }).click();
       // Each way a request can end badly, with what is on screen kept.
@@ -1224,6 +1247,7 @@ process.stdin.on('data',chunk=>{
       await goal.fill("codex idea");
       await p.getByRole("button", { name: "AI와 구체화" }).click();
       await p.getByText("codex question 1?").waitFor();
+      checkModel("refine-args.json");
       await p
         .locator('.refine li[data-role="ai"] small', { hasText: "Codex" })
         .waitFor();
@@ -1237,9 +1261,12 @@ process.stdin.on('data',chunk=>{
       // Changing the tool midway keeps the conversation, goal and terms. The
       // rules written for Claude stay, marked as not applied to Codex.
       await claude.check();
+      assert.equal(await model.inputValue(), "sonnet");
+      assert.equal(await effort.inputValue(), "medium");
       await filled();
       await terms.nth(2).fill("Bash(npm i x)");
       await codex.check();
+      await verifyModel();
       await filled();
       await p.getByText(/Codex에는 적용되지 않습니다/).waitFor();
       const reply = p.getByPlaceholder(/답변하거나/);
@@ -1298,6 +1325,7 @@ process.stdin.on('data',chunk=>{
         read("context.txt"),
         /Current goal:\ncodex refined goal\n[\s\S]*- codex criterion\n[\s\S]*Wrap-up policy/,
       );
+      checkModel("args.json");
       const args = read("args.json");
       assert.ok(args.includes('"workspace-write"'), args);
       assert.doesNotMatch(args, /dangerously|danger-full-access|npm i x/);
@@ -1311,6 +1339,7 @@ process.stdin.on('data',chunk=>{
       // In the chosen folder, with only the controls Codex has. It is the
       // default now, as what the project used last.
       assert.ok(await codex.isChecked(), "the project's last provider");
+      await verifyModel();
       await goal.fill("codex plain goal");
       await terms.nth(0).fill("c");
       await p.getByLabel("마무리 정책").selectOption("off");

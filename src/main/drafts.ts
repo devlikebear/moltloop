@@ -1,3 +1,4 @@
+import type { Models } from "../models";
 import { providerFor, written, type Draft, type Provider } from "../shared";
 import { readJSONSafe, writeJSON } from "./fs";
 const EMPTY: Draft = {
@@ -43,14 +44,24 @@ export class Drafts {
   }
   // Put a goal into the composer, keeping the rest of its draft. last: what
   // the folder's goals used last, unless the person picked a provider.
-  write(key: string, goal: string, last?: Provider, picked?: Provider) {
+  write(
+    key: string,
+    goal: string,
+    last?: Provider,
+    picked?: Provider,
+    models?: Models,
+  ) {
     const old = this.all[key];
     this.set(key, {
       ...EMPTY,
       ...old,
       goal,
       ...(picked
-        ? { provider: picked, picked: true }
+        ? {
+            provider: picked,
+            picked: true,
+            ...(models && { models: { ...old?.models, ...models } }),
+          }
         : { provider: providerFor(old, last) }),
     });
   }
@@ -70,9 +81,15 @@ export class Drafts {
   }
   // Only a picked provider goes along, never over a goal written there.
   carry(from: string, to: string) {
-    const { provider, picked } = this.all[from] ?? {};
+    const { provider, picked, models } = this.all[from] ?? {};
     if (from === to || !picked || written(this.all[to])) return;
-    this.set(to, { ...EMPTY, ...this.all[to], provider, picked });
+    this.set(to, {
+      ...EMPTY,
+      ...this.all[to],
+      provider,
+      picked,
+      ...(models && { models: { ...this.all[to]?.models, ...models } }),
+    });
   }
   // The goal started under a new scope: its composer text is done with, but
   // an unsent instruction or note stays with the lane.

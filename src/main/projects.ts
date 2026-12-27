@@ -1,3 +1,4 @@
+import type { Tuning } from "../models";
 import { execFileSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join, basename } from "node:path";
@@ -235,9 +236,10 @@ export function structured(chunks: string[], code: number | null): unknown {
 }
 // The chosen CLI without tools, run outside any project.
 export const askWith =
-  (provider: Provider): Ask =>
+  (provider: Provider, tuning?: Tuning): Ask =>
   (prompt, schema, signal) =>
     agentOf(provider).ask({
+      tuning,
       prompt,
       schema,
       signal,

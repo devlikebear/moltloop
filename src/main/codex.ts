@@ -1,3 +1,6 @@
+import { modelArgs, LEVELS, validModel, type Catalog } from "../models";
+import { homedir } from "node:os";
+import { readJSONSafe } from "./fs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,6 +87,7 @@ export async function ask(q: Question): Promise<unknown> {
         "--json",
         "--ephemeral",
         "--ignore-user-config",
+        ...modelArgs("codex", q.tuning),
         "--ignore-rules",
         "--skip-git-repo-check",
         "--sandbox",
@@ -104,4 +108,33 @@ export async function ask(q: Question): Promise<unknown> {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// Use the CLI's local catalog without starting a session or refreshing credentials.
+export function catalog(
+  home = process.env.CODEX_HOME || join(homedir(), ".codex"),
+): Catalog {
+  const cache = readJSONSafe<{ models?: unknown } | null>(
+    join(home, "models_cache.json"),
+    null,
+  );
+  const entries: Catalog = [];
+  if (Array.isArray(cache?.models))
+    for (const m of cache.models) {
+      if (
+        m?.visibility !== "list" ||
+        typeof m.slug !== "string" ||
+        !validModel(m.slug)
+      )
+        continue;
+      const levels = LEVELS.codex.filter(
+        (level) =>
+          Array.isArray(m.supported_reasoning_levels) &&
+          m.supported_reasoning_levels.some(
+            (l: { effort?: string }) => l?.effort === level,
+          ),
+      );
+      entries.push({ id: m.slug, levels });
+    }
+  return entries;
 }

@@ -1,3 +1,4 @@
+import { modelArgs, type Tuning } from "../models";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Provider } from "../shared";
@@ -9,6 +10,7 @@ import type { Question } from "./run";
 // What differs between the CLIs Moltloop drives. Everything else (automatic
 // progress, DONE and BLOCKED, checks, wrap-up) is shared in session.ts.
 export type Launch = {
+  tuning?: Tuning;
   // The hook script and the socket it reports to, in the session's own folder.
   hook: string;
   socket: string;
@@ -110,7 +112,7 @@ const AGENTS: Record<Provider, Agent> = {
     binary: () => claude.binary(),
     missing: claude.MISSING,
     ask: claude.ask,
-    async launch({ hook, socket, allow, prompt }) {
+    async launch({ hook, socket, allow, prompt, tuning }) {
       const command =
         "ELECTRON_RUN_AS_NODE=1 " +
         quote(process.execPath) +
@@ -122,6 +124,7 @@ const AGENTS: Record<Provider, Agent> = {
         args: [
           "--settings",
           JSON.stringify(settings(command, allow)),
+          ...modelArgs("claude", tuning),
           "--",
           prompt,
         ],
@@ -138,7 +141,7 @@ const AGENTS: Record<Provider, Agent> = {
     missing: codex.MISSING,
     ask: codex.ask,
     // allow is not passed on: Codex has no rule of the same meaning.
-    async launch({ hook, socket, prompt, workspace }) {
+    async launch({ hook, socket, prompt, workspace, tuning }) {
       return {
         args: [
           "--sandbox",
@@ -147,6 +150,7 @@ const AGENTS: Record<Provider, Agent> = {
           "on-request",
           ...(await gitFolders(workspace)).flatMap((d) => ["--add-dir", d]),
           ...SHARED.flatMap(codexHook),
+          ...modelArgs("codex", tuning),
           "--",
           prompt,
         ],

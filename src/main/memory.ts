@@ -1,3 +1,4 @@
+import { DEFAULT, readSelection, type Tuning } from "../models";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +26,7 @@ type Kind =
   | "contract"
   | "workspace"
   // The CLI that runs the task from here on.
+  | "model"
   | "provider";
 export type Entry = { time: string; task: number; kind: Kind; text: string };
 // One history file per folder and slot, named by a hash of both, so a
@@ -95,8 +97,10 @@ export class Memory {
   // What runs the current task. Records without it are Claude Code's.
   provider: Provider = "claude";
   // Hand the current task to a CLI; it stays with the task's record.
-  use(provider: Provider) {
+  tuning: Tuning = DEFAULT;
+  use(provider: Provider, tuning?: Tuning) {
     if (provider !== this.provider) this.record("provider", provider);
+    if (tuning) this.record("model", JSON.stringify({ provider, ...tuning }));
   }
   savePublication(state: Publication) {
     this.record("publication", JSON.stringify({ version: 1, state }));
@@ -133,7 +137,13 @@ export class Memory {
       case "workspace":
         this.workspace = parse(row.text, (v) => v as Workspace, undefined);
         break;
+      case "model": {
+        const entry = readSelection(row.text);
+        if (entry?.provider === this.provider) this.tuning = entry.tuning;
+        break;
+      }
       case "provider":
+        this.tuning = DEFAULT;
         this.provider = providerOf(row.text);
         break;
       case "finished":
@@ -156,6 +166,7 @@ export class Memory {
     provider: Provider = "claude",
   ) {
     this.task++;
+    this.tuning = DEFAULT;
     this.provider = "claude";
     this.publication = undefined;
     this.contract = NO_TERMS;
@@ -239,6 +250,7 @@ export class Memory {
         r.kind !== "finished" &&
         r.kind !== "contract" &&
         r.kind !== "publication" &&
+        r.kind !== "model" &&
         r.kind !== "provider" &&
         r.kind !== "workspace",
     );

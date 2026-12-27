@@ -782,6 +782,7 @@ export class Session {
       });
     try {
       const { args, env } = await agent.launch({
+        tuning: this.memory.tuning,
         hook,
         socket: path,
         allow: this.allowed(),
