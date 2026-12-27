@@ -20,6 +20,7 @@ const LABELS: Record<string, string> = {
   finished: "완료",
   contract: "조건",
   workspace: "작업 폴더",
+  brief: "에픽",
   provider: "실행 도구",
   model: "모델 · 추론 강도",
   state: "상태",

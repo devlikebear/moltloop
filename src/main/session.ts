@@ -19,6 +19,7 @@ import {
 } from "./finish";
 import { approval, external } from "./finish";
 import type { Result } from "./candidate";
+import { REMOTE_DENY } from "../epic";
 import { evidence, landed, publish, remoteBase, reverified } from "./publish";
 import {
   PUBLICATION_STEPS,
@@ -59,6 +60,7 @@ export class Session {
     this.running = old.running;
     this.sending = false;
     this.reason = old.reason;
+    this.halted = old.halted ?? "";
     this.failures = [...old.failures];
     this.root = old.root;
     // Timers belong to the old manager. Re-arm the pending step here.
@@ -255,12 +257,19 @@ export class Session {
   running = false;
   sending = false;
   reason = "";
+  // Why it stopped by itself before the goal was reached, for the epic the
+  // goal is part of; "" while it goes on or the person holds it.
+  halted = "";
   // An unattended step is scheduled: a suggested prompt or a retry.
   get scheduled() {
     return !!this.pending;
   }
+  // Has not reported in yet: it may ask whether to trust the folder.
+  get starting() {
+    return this.waiting && this.status === STARTING;
+  }
   get mood(): Mood {
-    if (this.waiting && this.status === STARTING) return "starting";
+    if (this.starting) return "starting";
     if (this.waiting || this.reason) return "attention";
     if (
       this.running ||
@@ -344,7 +353,7 @@ export class Session {
         this.running = true;
         this.interrupted = false;
         this.dirty = false;
-        this.reason = "";
+        this.reason = this.halted = "";
         this.status = "작업 중";
         if (mine) {
           // Moltloop typed this prompt: one more unattended step.
@@ -384,7 +393,7 @@ export class Session {
             this.interrupted = false;
             this.status = "사용자 중단 · 입력 대기";
           } else if (!this.retry({ error: "unknown", attempt: 0 }))
-            this.status = "응답 종료 · 입력 대기";
+            this.status = this.halted = "응답 종료 · 입력 대기";
         }
         break;
       case "StopFailure": {
@@ -397,6 +406,7 @@ export class Session {
         if (!this.retry({ error, attempt })) {
           this.status = "중단 · 확인 필요 (" + error + ")";
           this.reason = "API 오류로 중단됐습니다 (" + error + ")";
+          this.halted = this.reason;
         }
         break;
       }
@@ -459,6 +469,12 @@ export class Session {
       action === "blocked"
         ? (last.match(/^BLOCKED:[ \t]*(.+)$/m)?.[1] ?? "")
         : "";
+    this.halted =
+      action === "blocked"
+        ? "BLOCKED: " + this.reason
+        : action === "paused" && this.auto
+          ? settled
+          : "";
     if (action !== "paused")
       this.onBoundary?.({ done: action === "review", finish: "off" });
     if (action === "review") {
@@ -607,6 +623,7 @@ export class Session {
     this.running = false;
     this.status = kind + " · 사용자 확인 필요";
     this.reason = reason;
+    this.halted = kind + " · " + reason;
     this.memory.record("state", this.status);
     return {};
   }
@@ -704,6 +721,7 @@ export class Session {
         "사용자 확인 필요",
       ].join(" · ");
       this.reason = (cleaning ? "정리 실패: " : "") + why;
+      this.halted = this.status + " · " + why;
       // What a command printed is shown, not recorded. A SyntaxError quotes
       // the output it could not read.
       const printed =
@@ -772,7 +790,7 @@ export class Session {
     this.failure = undefined;
     this.status = STARTING;
     this.waiting = true;
-    this.reason = "";
+    this.reason = this.halted = "";
     this.running = false;
     const cleanup = () =>
       server.close(() => {
@@ -786,6 +804,9 @@ export class Session {
         hook,
         socket: path,
         allow: this.allowed(),
+        // An epic's task publishes nothing, whatever the person's own
+        // settings allow.
+        deny: this.memory.brief ? REMOTE_DENY : [],
         prompt: resume
           ? "Resume the current goal from the Moltloop context. Check actual files first."
           : "Work on the current goal supplied by Moltloop. If context is unavailable respond BLOCKED: missing goal.",
@@ -837,6 +858,7 @@ export class Session {
       if (this.channel.owner !== this || this.pty !== term || this.waiting)
         throw Error("전송을 확인할 수 없습니다. 터미널을 확인하세요");
       term.write(submit);
+      this.halted = "";
     } finally {
       this.sending = false;
       this.refresh();

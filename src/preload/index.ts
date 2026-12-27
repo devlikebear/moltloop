@@ -1,6 +1,8 @@
 import type { Tuning } from "../models";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import type { EpicDraft, EpicRefined, EpicTerms } from "../epic";
 import type {
+  EpicAction,
   ActName,
   AppState,
   Board,
@@ -44,6 +46,22 @@ function dashboard(action: "record", target: BoardTarget): Promise<BoardRecord>;
 function dashboard(action: string, payload?: unknown) {
   return ipcRenderer.invoke("dashboard", action, payload);
 }
+type EpicCalls = Pick<
+  {
+    show: [{ id: string }, void];
+    draft: [{ draft: EpicDraft }, void];
+    projects: [undefined, ProjectSummary[]];
+    folder: [undefined, ProjectSummary | undefined];
+    refine: [{ draft: EpicDraft }, EpicRefined];
+    review: [{ draft: EpicDraft }, { terms: EpicTerms; approval: string }];
+    start: [{ draft: EpicDraft; approval: string }, void];
+    pause: [{ id: string }, void];
+    resume: [{ id: string; text: string }, void];
+    stop: [{ id: string }, void];
+    task: [{ id: string; task: string }, BoardTarget | undefined];
+  },
+  EpicAction
+>;
 // The payload main sends on each channel.
 type Events = { output: Output; state: AppState; menu: MenuCommand };
 const CHANNELS: (keyof Events)[] = ["output", "state", "menu"];
@@ -96,6 +114,10 @@ const api = {
     ipcRenderer.invoke("history", scope),
   project,
   dashboard,
+  epic: <K extends EpicAction>(
+    action: K,
+    payload?: EpicCalls[K][0],
+  ): Promise<EpicCalls[K][1]> => ipcRenderer.invoke("epic", action, payload),
   projectCancel: () => ipcRenderer.send("project-cancel"),
   paste: async (file: File): Promise<string> =>
     ipcRenderer.invoke(

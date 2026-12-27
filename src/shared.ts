@@ -1,4 +1,5 @@
 import type { Models, Catalog } from "./models";
+import type { EpicDraft, EpicSummary, EpicView } from "./epic";
 // Consecutive unattended steps (Stop continuations, accepted suggestions,
 // error retries) allowed before Moltloop waits for a person again.
 export const LIMIT = 5;
@@ -245,7 +246,10 @@ export type LaneSummary = {
   active: boolean;
   current: boolean;
   provider: Provider;
+  // The epic whose task it works on.
+  epic?: EpicTag;
 };
+export type EpicTag = { id: string; goal: string; task: string };
 // The steps of a remote wrap-up, as shown to the person.
 export const PUBLICATION_STEPS = {
   verified: "검증 완료",
@@ -332,6 +336,22 @@ export type RefineResult = {
   finish: Finish;
   ready: boolean;
 };
+export type EpicAction =
+  // The screen: an epic's id or "new", and the epic being written.
+  | "show"
+  | "draft"
+  // Folders to choose from, and one chosen in a dialog.
+  | "projects"
+  | "folder"
+  | "refine"
+  // The exact scope for the person to approve, and its start.
+  | "review"
+  | "start"
+  | "pause"
+  | "resume"
+  | "stop"
+  // A task's terminal, or where its record is.
+  | "task";
 export type ActName =
   | "init"
   | "ready"
@@ -386,6 +406,12 @@ export type AppState = WindowDetails & {
   draft?: Draft;
   // The home dashboard is shown instead of the work screen.
   dashboard: boolean;
+  // The epic screen is shown instead: an epic's id, or "new" for the one
+  // being written.
+  epic: string;
+  epicView?: EpicView;
+  epicDraft?: EpicDraft;
+  epics: EpicSummary[];
   status: string;
   mood: Mood;
   reason: string;
@@ -449,6 +475,7 @@ export type BoardItem = {
   attention: boolean;
   // The draft's store key, for drafts.
   draft?: string;
+  epic?: EpicTag;
 };
 export type Board = {
   running: BoardItem[];

@@ -3,6 +3,8 @@ import { name, type Act } from "../ui";
 import { Icon, Logo, MoodMark } from "./Icon";
 import type { Tab } from "./Drawer";
 import { UpdateCard } from "./UpdateCard";
+import { EPIC_MOODS } from "./EpicScreen";
+import { EPIC_STATES, epicOver } from "../../epic";
 // Every lane with the goal it works on, and the tools around them.
 export function Sidebar({
   s,
@@ -24,6 +26,7 @@ export function Sidebar({
   const held =
     s.preview ||
     ["checking", "preview", "applying", "installing"].includes(s.phase);
+  const epics = s.epics.filter((e) => !epicOver(e.state) || e.id === s.epic);
   return (
     <nav className="sidebar" aria-label="작업 목록">
       <div className="bar drag">
@@ -51,6 +54,27 @@ export function Sidebar({
       >
         <Icon name="plus" /> 새 병렬 작업 <kbd>⌘T</kbd>
       </button>
+      {epics.length > 0 && (
+        <ul className="epics" aria-label="에픽">
+          {epics.map((e) => (
+            <li key={e.id} data-state={e.state}>
+              <button
+                title={[e.goal, e.reason].filter(Boolean).join("\n")}
+                aria-pressed={e.id === s.epic}
+                onClick={() =>
+                  void window.loop.epic("show", { id: e.id }).catch(() => {})
+                }
+              >
+                <MoodMark mood={EPIC_MOODS[e.state]} />
+                <span className="title">{e.goal}</span>
+                <small>
+                  에픽 · {EPIC_STATES[e.state]} · {e.done}/{e.total}
+                </small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <ul className="lanes">
         {s.lanes.map((l) => (
           <Lane
@@ -58,7 +82,7 @@ export function Sidebar({
             l={l}
             act={act}
             title={(l.current && !l.active && writing.trim()) || l.goal}
-            chosen={s.recent.includes(l.root)}
+            chosen={!!l.epic || s.recent.includes(l.root)}
             closable={!l.active && s.lanes.length > 1 && !held}
           />
         ))}
@@ -115,6 +139,13 @@ function Lane({
           {folder}
           {l.provider === "codex" && " · " + PRODUCT.codex}
         </small>
+        {l.epic && (
+          <small>
+            <span className="epic-tag" title={l.epic.goal}>
+              에픽 · {l.epic.task}
+            </span>
+          </small>
+        )}
         {l.mood !== "ready" && <small className="status">{l.status}</small>}
       </button>
       {closable && (

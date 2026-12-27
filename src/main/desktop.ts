@@ -7,12 +7,17 @@ import { agentOf } from "./provider";
 import { actions, UNLOCKED, UPDATES } from "./actions";
 import { compose, files, saveImage } from "./attach";
 import { refine, turns } from "./refine";
+import { epicRefined, refinePrompt, refineSchema } from "./epic-ask";
+import { EPIC_LIMITS, type EpicDraft } from "../epic";
+import { tmpdir } from "node:os";
+import { existsSync, realpathSync } from "node:fs";
 import { Projects, apply, choice, askWith, suggest } from "./projects";
 import {
   assertScope,
   contract,
   providerOf,
   type ActName,
+  type EpicAction,
   type WindowDetails,
 } from "../shared";
 import type { Host } from "./index";
@@ -203,6 +208,101 @@ export function open(host: Host, store: string) {
     if (action === "list") return host.board();
     if (action === "record") return host.record(payload);
     throw Error("알 수 없는 홈 요청입니다");
+  });
+  // Epics: the one being written, its approval, and the controls of those
+  // that run. Decisions of the orchestrator never pass through here.
+  const clean = (raw: unknown): EpicDraft => {
+    const d = (raw ?? {}) as Partial<EpicDraft>;
+    const provider = providerOf(d.provider);
+    return {
+      goal: clip(d.goal, 8000),
+      folders: (Array.isArray(d.folders) ? d.folders : [])
+        .slice(0, EPIC_LIMITS.folders)
+        .map((f) => ({
+          root: clip(f?.root, 4000),
+          role: clip(f?.role, 500),
+          checks: clip(f?.checks, 6000),
+        })),
+      criteria: clip(d.criteria, 12000),
+      allow: clip(d.allow, 8000),
+      parallel: Number(d.parallel),
+      finish: d.finish === "local" ? "local" : "off",
+      provider,
+      tuning: tuningFor(provider, d.tuning),
+      chat: Array.isArray(d.chat) ? d.chat.slice(-40) : [],
+      answer: clip(d.answer, 8000),
+    };
+  };
+  const refineEpic = async (draft: EpicDraft) => {
+    for (const path of host.recent()) remember(path);
+    const list = projects.list().filter((p) => existsSync(p.root));
+    const chat = turns(draft.chat);
+    const roots = draft.folders.map((f) => f.root).filter(existsSync);
+    refining?.abort();
+    const job = new AbortController();
+    refining = job;
+    try {
+      const out = await agentOf(draft.provider).ask({
+        tuning: draft.tuning,
+        prompt: refinePrompt(chat, draft, list),
+        schema: refineSchema,
+        cwd: roots[0] ?? tmpdir(),
+        dirs: roots.slice(1),
+        read: true,
+        signal: job.signal,
+        timeout: 300000,
+        cancelMessage: "구체화를 취소했습니다",
+      });
+      return epicRefined(out, [...roots, ...list.map((p) => p.root)]);
+    } finally {
+      if (refining === job) refining = undefined;
+    }
+  };
+  ipc.handle("epic", async (_, action: EpicAction, payload: unknown) => {
+    if (!host.owns(win)) throw Error("미리보기에서는 실행할 수 없습니다");
+    const p = (payload ?? {}) as Record<string, unknown>;
+    const id = clip(p.id, 100);
+    // Starting sessions waits for a version check; ending them does not.
+    if ((action === "start" || action === "resume") && host.locked())
+      throw Error("버전 검증을 먼저 마무리하세요");
+    try {
+      switch (action) {
+        case "show":
+          return host.showEpic(id);
+        case "draft":
+          return host.writeEpic(clean(p.draft));
+        case "projects":
+          for (const path of host.recent()) remember(path);
+          return projects.list().filter((p) => existsSync(p.root));
+        case "folder": {
+          const path = dialog.showOpenDialogSync(win, {
+            title: "참여 폴더 선택",
+            buttonLabel: "에픽에 추가",
+            properties: ["openDirectory", "createDirectory"],
+          })?.[0];
+          return path && projects.register(realpathSync(path));
+        }
+        case "refine":
+          return await refineEpic(clean(p.draft));
+        case "review":
+          return host.reviewEpic(clean(p.draft));
+        case "start":
+          return host.startEpic(clean(p.draft), p.approval);
+        case "pause":
+          return await host.epics.pause(id);
+        case "resume":
+          return host.epics.resume(id, clip(p.text, 4000));
+        case "stop":
+          return await host.epics.stop(id);
+        case "task":
+          return host.openTask(id, clip(p.task, 100));
+        default:
+          throw Error("알 수 없는 에픽 요청입니다");
+      }
+    } finally {
+      // Typing changes nothing else on screen.
+      if (action !== "draft") refresh();
+    }
   });
   // The project's recorded events, read only while its drawer is open.
   ipc.handle("history", (_, key: string) => {

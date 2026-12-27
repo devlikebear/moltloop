@@ -1,18 +1,7 @@
 import { useState } from "react";
-import { LEVELS, type Catalog, type Tuning } from "../../models";
+import { LEVELS, modelOptions, type Catalog, type Tuning } from "../../models";
 import { PRODUCT, PROVIDERS, type AppState, type Provider } from "../../shared";
 
-const claude = ["sonnet", "opus", "fable", "haiku"].map((id) => ({
-  id,
-  levels: id === "haiku" ? [] : LEVELS.claude,
-}));
-const fallback = [
-  "gpt-5.6-sol",
-  "gpt-5.6-terra",
-  "gpt-5.6-luna",
-  "gpt-5.5",
-  "gpt-5.2",
-].map((id) => ({ id, levels: ["low", "medium", "high", "xhigh"] }));
 const labels: Record<string, string> = {
   minimal: "최소",
   low: "낮음",
@@ -103,6 +92,9 @@ export function ProviderPicker({
   locked,
   tuning,
   change,
+  legend = "실행 도구",
+  name = "provider",
+  hint = "프로젝트 추천, 구체화, 실행에 같은 설정을 사용합니다",
 }: {
   s: AppState;
   value: Provider;
@@ -110,19 +102,19 @@ export function ProviderPicker({
   locked: boolean;
   tuning: Tuning;
   change: (t: Tuning) => void;
+  legend?: string;
+  // Tells apart the pickers of screens that are mounted together.
+  name?: string;
+  hint?: string;
 }) {
   return (
-    <fieldset
-      className="provider"
-      disabled={locked}
-      title="프로젝트 추천, 구체화, 실행에 같은 설정을 사용합니다"
-    >
-      <legend>실행 도구</legend>
+    <fieldset className="provider" disabled={locked} title={hint}>
+      <legend>{legend}</legend>
       {PROVIDERS.map((p) => (
         <label key={p} data-on={p === value || undefined}>
           <input
             type="radio"
-            name="provider"
+            name={name}
             checked={p === value}
             onChange={() => set(p)}
           />
@@ -133,13 +125,7 @@ export function ProviderPicker({
       <ModelFields
         key={value}
         provider={value}
-        options={
-          value === "claude"
-            ? claude
-            : s.codexCatalog?.length
-              ? s.codexCatalog
-              : fallback
-        }
+        options={modelOptions(value, s.codexCatalog)}
         tuning={tuning}
         change={change}
       />

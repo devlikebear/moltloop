@@ -21,6 +21,8 @@ export type Question = {
   // It may read the files of cwd; otherwise it gets no tools, as far as the
   // CLI allows that.
   read?: boolean;
+  // Further folders it may read.
+  dirs?: string[];
   // The error of a run that signal aborted.
   cancelMessage: string;
 };

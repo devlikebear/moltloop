@@ -306,7 +306,10 @@ export class Scanner {
       ended: ending(own),
       project,
       rows: own
-        .filter((r) => r.kind !== "tool" && r.kind !== "workspace")
+        .filter(
+          (r) =>
+            r.kind !== "tool" && r.kind !== "workspace" && r.kind !== "brief",
+        )
         .map(({ time, kind, text }) => ({
           time,
           kind,
