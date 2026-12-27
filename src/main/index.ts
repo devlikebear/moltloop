@@ -749,7 +749,10 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
           "시작 코드, 훅, 의존성 또는 빌드 설정 변경은 전체 재실행이 필요합니다",
         );
       const applied = records.get(active);
-      if (applied) lost = await missing(root, applied, next);
+      const loss = applied ? await missing(root, applied, next) : "";
+      // Cancelled meanwhile: the state may belong to another check.
+      job.signal.throwIfAborted();
+      lost = loss;
       const record: Applied = {
         ...from(next),
         build: target,
@@ -773,6 +776,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         await unchanged();
         const dir = join(store, "install", target);
         const app = await pack(shot.dir, dir, note, job.signal);
+        job.signal.throwIfAborted();
         const old = readOwn(store).install;
         if (old && old.dir !== dir) await discard(old.dir);
         save({
@@ -780,6 +784,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
           pending: undefined,
         });
         rest();
+        label = "검증·패키징 통과 · 설치하려면 다시 시작해야 합니다";
         evidence("packaged", target);
         refresh();
         return;
