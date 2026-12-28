@@ -58,6 +58,7 @@ import { Outbox, Scrollback } from "./scrollback";
 import { Notices } from "./notice";
 import { Epics, linkOf } from "./epics";
 import { epicPort } from "./epic-lanes";
+import { claudeConfig, grantTrust, reviewTrust } from "./epic-trust";
 import { termsOf } from "./epic-ask";
 import { readJSONSafe, writeJSON } from "./fs";
 import { catalog } from "./codex";
@@ -1290,6 +1291,18 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
   // A goal runs only in a folder the person chose: by hand, or as part of an
   // epic's approved scope.
   const chosen = () => folders.includes(current().root) || !!epicOf(current());
+  let reviewed: string | undefined;
+  function inspectEpic(draft: EpicDraft) {
+    const terms = scopeOf(draft);
+    const claude = !!agentOf("claude").binary();
+    const codex = !!agentOf("codex").binary();
+    const trust = reviewTrust(
+      terms.folders.map((f) => f.root),
+      claude ? claudeConfig() : undefined,
+    );
+    const approval = JSON.stringify([approve(terms), trust, claude, codex]);
+    return { terms: { ...terms, trust }, approval, claude, codex };
+  }
   const host = {
     identity,
     lost: gone,
@@ -1426,15 +1439,24 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     },
     // The exact scope to show for approval, and what approves it.
     reviewEpic(draft: EpicDraft) {
-      const terms = scopeOf(draft);
-      return { terms, approval: approve(terms) };
+      const review = inspectEpic(draft);
+      reviewed = review.approval;
+      return review;
     },
-    startEpic(draft: EpicDraft, approval: unknown) {
-      const terms = scopeOf(draft);
-      if (approval !== approve(terms))
+    startEpic(draft: EpicDraft, approval: unknown, trust: unknown) {
+      const review = inspectEpic(draft);
+      const terms: EpicTerms = review.terms;
+      if (approval !== reviewed || approval !== review.approval)
         throw Error(
           "범위가 바뀌었습니다. 전체 범위를 다시 확인하고 승인하세요",
         );
+      if (trust === true)
+        grantTrust(
+          review.terms.trust,
+          review.claude ? claudeConfig() : undefined,
+        );
+      else delete terms.trust;
+      reviewed = undefined;
       // Their work is listed on home from here on.
       for (const { root } of terms.folders) registry.register(root);
       const { id } = epics.start(terms);

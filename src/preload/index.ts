@@ -53,8 +53,11 @@ type EpicCalls = Pick<
     projects: [undefined, ProjectSummary[]];
     folder: [undefined, ProjectSummary | undefined];
     refine: [{ draft: EpicDraft }, EpicRefined];
-    review: [{ draft: EpicDraft }, { terms: EpicTerms; approval: string }];
-    start: [{ draft: EpicDraft; approval: string }, void];
+    review: [
+      { draft: EpicDraft },
+      { terms: EpicTerms; approval: string; claude: boolean; codex: boolean },
+    ];
+    start: [{ draft: EpicDraft; approval: string; trust: boolean }, void];
     pause: [{ id: string }, void];
     resume: [{ id: string; text: string }, void];
     stop: [{ id: string }, void];

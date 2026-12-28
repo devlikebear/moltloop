@@ -1,6 +1,8 @@
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { checkFolder } from "./epic-trust";
+import type { FolderTrust } from "../epic";
 import { spawn, type IPty } from "node-pty";
 import { agentOf } from "./provider";
 import { Memory } from "./memory";
@@ -746,7 +748,7 @@ export class Session {
       ]),
     ];
   }
-  async open(root: string, resume: boolean) {
+  async open(root: string, resume: boolean, trust?: FolderTrust[]) {
     const { agent } = this;
     const file = agent.binary();
     if (!file) throw Error(agent.missing);
@@ -799,7 +801,9 @@ export class Session {
         } catch {}
       });
     try {
+      const ws = this.policy()?.ws;
       const { args, env } = await agent.launch({
+        trustedRoot: trust ? root : undefined,
         tuning: this.memory.tuning,
         hook,
         socket: path,
@@ -812,6 +816,16 @@ export class Session {
           : "Work on the current goal supplied by Moltloop. If context is unavailable respond BLOCKED: missing goal.",
         workspace: this.policy()?.ws,
       });
+      if (trust) {
+        checkFolder(ws?.root ?? root, trust);
+        if (
+          realpathSync(root) !== root ||
+          (ws &&
+            (ws.path !== root ||
+              !root.startsWith(ws.root + "/.moltloop/worktrees/")))
+        )
+          throw Error("승인 범위를 벗어난 작업 폴더입니다");
+      }
       const term = spawn(file, args, {
         cwd: root,
         name: "xterm-256color",

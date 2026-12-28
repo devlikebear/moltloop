@@ -287,7 +287,7 @@ export function open(host: Host, store: string) {
         case "review":
           return host.reviewEpic(clean(p.draft));
         case "start":
-          return host.startEpic(clean(p.draft), p.approval);
+          return host.startEpic(clean(p.draft), p.approval, p.trust);
         case "pause":
           return await host.epics.pause(id);
         case "resume":

@@ -73,7 +73,12 @@ export function EpicCompose({
   const [projects, list] = useState<ProjectSummary[]>([]);
   const [thinking, think] = useState(false);
   const [pending, lock] = useState(false);
-  const [review, show] = useState<{ terms: EpicTerms; approval: string }>();
+  const [review, show] = useState<{
+    terms: EpicTerms;
+    approval: string;
+    claude: boolean;
+    codex: boolean;
+  }>();
   useEffect(() => {
     call("projects").then(list, () => {});
     return () => window.loop.refineCancel();
@@ -142,12 +147,14 @@ export function EpicCompose({
       <Review
         s={s}
         terms={review.terms}
+        claude={review.claude}
+        codex={review.codex}
         pending={pending}
         back={() => show(undefined)}
-        start={() =>
+        start={(trust) =>
           attempt(async () => {
             // Approves exactly what is on screen: main compares it again.
-            await call("start", { draft, approval: review.approval });
+            await call("start", { draft, approval: review.approval, trust });
             drop();
           })
         }
@@ -418,6 +425,8 @@ export function Scope({ s, terms }: { s: AppState; terms: EpicTerms }) {
   );
 }
 function Review({
+  claude,
+  codex,
   s,
   terms,
   pending,
@@ -428,14 +437,47 @@ function Review({
   terms: EpicTerms;
   pending: boolean;
   back: () => void;
-  start: () => void;
+  claude: boolean;
+  codex: boolean;
+  start: (trust: boolean) => void;
 }) {
+  const [trust, setTrust] = useState(false);
+
   return (
     <section className="compose epic-review" aria-label="에픽 범위 확인">
       <div className="scroll">
         <div className="column">
           <h1>이 범위로 시작할까요?</h1>
           <Scope s={s} terms={terms} />
+          <fieldset className="folder-trust">
+            <legend>참여 폴더 신뢰</legend>
+            {terms.trust?.map((f) => (
+              <div key={f.root}>
+                <code>{tilde(s.user, f.root)}</code>
+                {claude && (
+                  <span>
+                    Claude Code · {f.trusted ? "신뢰됨" : "승인 필요"}
+                  </span>
+                )}
+                {codex && <span>Codex · 세션별 적용</span>}
+              </div>
+            ))}
+            <label>
+              <input
+                type="checkbox"
+                disabled={pending}
+                checked={trust}
+                onChange={(e) => setTrust(e.target.checked)}
+              />
+              참여 폴더를 한 번에 신뢰
+            </label>
+            <p>
+              {claude && "Claude Code는 이후에도 이 폴더를 신뢰합니다. "}
+              {codex && "Codex에는 에픽 작업 세션에만 적용합니다. "}프로젝트
+              설정과 훅이 실행될 수 있으므로 내용을 확인한 폴더만 신뢰하세요.
+              선택하지 않으면 각 도구에서 직접 확인합니다.
+            </p>
+          </fieldset>
           <ul className="epic-terms">
             <li>
               승인하면 이 범위 안에서는 작업마다 다시 묻지 않습니다. 작업별 검증
@@ -446,8 +488,7 @@ function Review({
               없습니다. 푸시, PR, 원격 병합, 릴리즈는 하지 않습니다.
             </li>
             <li>
-              목록에 없는 명령의 권한 요청과 폴더 신뢰 여부는 지금처럼
-              터미널에서 직접 답합니다.
+              명령 실행이나 훅에 대한 별도 권한 요청은 터미널에서 직접 답합니다.
             </li>
           </ul>
         </div>
@@ -460,9 +501,10 @@ function Review({
         <button
           className="primary"
           disabled={pending || s.preview}
-          onClick={start}
+          onClick={() => start(trust)}
         >
-          <Icon name="play" /> 승인하고 에픽 시작
+          <Icon name="play" />{" "}
+          {trust ? "폴더 신뢰 및 에픽 시작" : "승인하고 에픽 시작"}
         </button>
       </footer>
     </section>

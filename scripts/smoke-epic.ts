@@ -93,12 +93,16 @@ setInterval(()=>{},1000)
   { mode: 0o755 },
 );
 const read = (name: string) => readFileSync(join(out, name), "utf8");
+// Never touch the person's real provider configuration.
+const config = join(dir, ".claude.json");
+writeFileSync(config, JSON.stringify({ projects: {} }));
 const app = await launch({
   cwd: api,
   args: [resolve("."), "--user-data-dir=" + join(dir, "data")],
   env: {
     ...process.env,
     MOLTLOOP_HOME: dir,
+    CLAUDE_CONFIG_DIR: dir,
     PATH: bin + ":" + process.env.PATH,
   },
 });
@@ -149,7 +153,20 @@ try {
   await p.screenshot({ path: join(dir, "epic-review.png") });
   // Nothing has run before the approval.
   assert.equal(existsSync(join(out, "orchestrator.txt")), false);
-  await button("승인하고 에픽 시작").click();
+  const trust = scope.getByRole("checkbox", {
+    name: "참여 폴더를 한 번에 신뢰",
+  });
+  assert.equal(await trust.isChecked(), false);
+  await button("승인하고 에픽 시작").waitFor();
+  await trust.check();
+  const projects = () => JSON.parse(readFileSync(config, "utf8")).projects;
+  assert.deepEqual(projects(), {});
+  await button("폴더 신뢰 및 에픽 시작").click();
+  await p.locator("section.epic").waitFor();
+  assert.deepEqual(projects(), {
+    [api]: { hasTrustDialogAccepted: true },
+    [web]: { hasTrustDialogAccepted: true },
+  });
   const epic = p.locator("section.epic");
   const task = (id: string, state?: string) =>
     epic.locator(
