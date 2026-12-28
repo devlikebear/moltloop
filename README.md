@@ -1,5 +1,10 @@
 # Moltloop
 
+> [!IMPORTANT]
+> **Moltloop은 더 이상 유지보수하지 않습니다(2026-12-28 기준).** 마지막 릴리스는 [v0.3.2](https://github.com/devlikebear/moltloop/releases/tag/v0.3.2)이고 새 기능, 버그 수정, 보안 수정은 나오지 않습니다. 이미 설치한 앱은 계속 열리지만, Claude Code나 Codex CLI가 바뀌면 동작하지 않을 수 있습니다. 후속 프로젝트는 없습니다. 이유는 [보관 기록](docs/plans/archive.md)에 있습니다.
+>
+> *Moltloop is no longer maintained (as of 2026-12-28). There is no successor.*
+
 Claude Code나 Codex를 실제 터미널에 연결해 목표를 이어가고 자신의 코드를 개선하는 macOS용 TypeScript 데스크톱 앱입니다. 지금은 개발용 프로토타입입니다. [개발 전환 기준과 와이어프레임](docs/plans/first-demo.md)을 먼저 확인하세요.
 
 ## 시작하기
