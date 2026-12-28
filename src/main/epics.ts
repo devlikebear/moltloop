@@ -45,9 +45,18 @@ export interface Port {
   live(): boolean;
   // Undefined when no open lane works on this goal.
   worker(link: Link): Worker | undefined;
-  start(task: EpicTask, brief: string): Promise<{ slot: number; task: number }>;
+  start(
+    task: EpicTask,
+    brief: string,
+    trust?: EpicTerms["trust"],
+  ): Promise<{ slot: number; task: number }>;
   // Reopens the goal's session, ending the one still open.
-  resume(link: Link, task: EpicTask, text: string): Promise<void>;
+  resume(
+    link: Link,
+    task: EpicTask,
+    text: string,
+    trust?: EpicTerms["trust"],
+  ): Promise<void>;
   send(link: Link, text: string): Promise<void>;
   stop(link: Link): Promise<void>;
   // Records the goal as over, unless it already is.
@@ -372,11 +381,12 @@ export class Epics {
             await this.port.start(
               task,
               [brief(epic, task), text].filter(Boolean).join("\n"),
+              epic.terms.trust,
             ),
           );
         // An instruction goes to the open session; a retry has closed it.
         else if (w?.live && text) await this.port.send(link, text);
-        else await this.port.resume(link, task, text);
+        else await this.port.resume(link, task, text, epic.terms.trust);
       });
     } catch (e) {
       if (task.state === "running") this.failed(epic, task, message(e));

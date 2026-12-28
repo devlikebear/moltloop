@@ -10,6 +10,7 @@ import type { Question } from "./run";
 // What differs between the CLIs Moltloop drives. Everything else (automatic
 // progress, DONE and BLOCKED, checks, wrap-up) is shared in session.ts.
 export type Launch = {
+  trustedRoot?: string;
   tuning?: Tuning;
   // The hook script and the socket it reports to, in the session's own folder.
   hook: string;
@@ -152,9 +153,17 @@ const AGENTS: Record<Provider, Agent> = {
     missing: codex.MISSING,
     ask: codex.ask,
     // allow is not passed on: Codex has no rule of the same meaning.
-    async launch({ hook, socket, prompt, workspace, tuning }) {
+    async launch({ hook, socket, prompt, workspace, tuning, trustedRoot }) {
       return {
         args: [
+          ...(trustedRoot
+            ? [
+                "-c",
+                "projects={" +
+                  JSON.stringify(trustedRoot) +
+                  '={trust_level="trusted"}}',
+              ]
+            : []),
           "--sandbox",
           "workspace-write",
           "--ask-for-approval",

@@ -25,7 +25,10 @@ export type EpicCheck = { root: string; command: string };
 export type EpicFinish = "off" | "local";
 // What the person approves once, before the epic starts. Nothing the
 // orchestrator decides may go beyond it.
+export type FolderTrust = { root: string; identity: string; trusted: boolean };
 export type EpicTerms = {
+  trust?: FolderTrust[];
+
   goal: string;
   folders: EpicFolder[];
   // The orchestrator.

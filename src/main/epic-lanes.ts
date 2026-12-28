@@ -1,3 +1,4 @@
+import { checkFolder } from "./epic-trust";
 import { existsSync, realpathSync } from "node:fs";
 import { choices, type Catalog } from "../models";
 import type { Epic } from "../epic";
@@ -102,11 +103,12 @@ export function epicPort({
         result: s.memory.report.slice(-3000),
       };
     },
-    async start(task, brief) {
+    async start(task, brief, trust) {
       const { root, goal, criteria, checks, allow, provider } = task;
       // The approved folder itself, not what a link in its place points to.
       if (!existsSync(root) || realpathSync(root) !== root)
         throw Error("참여 폴더가 없거나 바뀌었습니다: " + root);
+      if (trust) checkFolder(root, trust);
       const agent = agentOf(provider);
       if (!agent.binary()) throw Error(agent.missing);
       const slot = vacant(root);
@@ -122,10 +124,11 @@ export function epicPort({
       if (brief) memory.record("brief", brief);
       // The orchestrator decides what comes next, not a suggested prompt.
       session.suggest = false;
-      await session.open(workspace?.path ?? root, false);
+      await session.open(workspace?.path ?? root, false, trust);
       return { slot, task: memory.task };
     },
-    async resume(link, task, text) {
+    async resume(link, task, text, trust) {
+      if (trust) checkFolder(link.root, trust);
       const { session } = lanes.background(link.root, link.slot);
       const { memory } = session;
       if (memory.task !== link.task)
@@ -138,7 +141,7 @@ export function epicPort({
       memory.use(task.provider, task.tuning);
       if (text) memory.record("instruction", text);
       session.suggest = false;
-      await session.open(where, true);
+      await session.open(where, true, trust);
     },
     async send(link, text) {
       const lane = find(link);
@@ -164,6 +167,8 @@ export function epicPort({
     },
     ask(epic, prompt, signal) {
       const { provider, tuning, folders } = epic.terms;
+      if (epic.terms.trust)
+        for (const f of folders) checkFolder(f.root, epic.terms.trust);
       const [cwd, ...dirs] = folders.map((f) => f.root);
       return agentOf(provider).ask({
         tuning,
@@ -180,6 +185,7 @@ export function epicPort({
     async verify(epic, signal) {
       const passed: string[] = [];
       for (const { root, command } of epic.terms.checks) {
+        if (epic.terms.trust) checkFolder(root, epic.terms.trust);
         const results = await verify(root, [command], signal, () => {});
         const [r] = results;
         if (!r?.ok)
