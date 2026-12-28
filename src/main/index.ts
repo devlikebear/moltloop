@@ -875,9 +875,10 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         ? undefined
         : next.commit
           ? await snapshotCommit(root, next.commit)
-          : snapshot(root);
+          : await snapshot(root, job.signal);
       if (shot) {
         hold(shot.dir);
+        job.signal.throwIfAborted();
         target = lastAttempt = shot.id;
         save({ attempt: target });
       }
@@ -968,7 +969,10 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
         return;
       }
       // An installed app opens the candidate from where later launches will.
-      const dir = kept ? hold(kept.stage(shot.dir, target)) : shot.dir;
+      const dir = kept
+        ? hold(await kept.stage(shot.dir, target, job.signal))
+        : shot.dir;
+      job.signal.throwIfAborted();
       const desktop = await load(join(dir, "out/main"));
       const moduleURL = pathToFileURL(join(dir, "out/main/manager.js")).href;
       const manager: typeof import("./index") = await import(

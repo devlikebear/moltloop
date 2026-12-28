@@ -1,3 +1,4 @@
+import { upgradeClaude } from "./upgrade-cli";
 // The installed app updates itself: packaged, opened like from Finder (in "/"),
 // it finds its source, switches to a new version without ending the session,
 // and starts that version at the next launch.
@@ -25,7 +26,7 @@ const executablePath = resolve(
   process.argv[2] ?? "release/check/mac-arm64/Moltloop.app",
   "Contents/MacOS/Moltloop",
 );
-const source = realpathSync(snapshot(process.cwd()).dir);
+const source = realpathSync((await snapshot(process.cwd())).dir);
 const work = realpathSync(mkdtempSync(join(tmpdir(), "molt-installed-")));
 const data = join(work, "profile");
 const bin = join(work, "bin");
@@ -35,21 +36,11 @@ writeFileSync(join(data, "recent-folders.json"), JSON.stringify([source]));
 writeFileSync(join(bin, "package.json"), '{"type":"commonjs"}');
 writeFileSync(
   join(bin, "claude"),
-  `#!/usr/bin/env node
-const fs=require('node:fs')
-const {hooks}=JSON.parse(process.argv[3])
-function hook(name,fields={}){
- return JSON.parse(require('node:child_process').execSync(hooks[name][0].hooks[0].command,{input:JSON.stringify({hook_event_name:name,...fields})}))
-}
-fs.appendFileSync(${JSON.stringify(join(work, "pids"))},process.pid+'\\n')
-hook('SessionStart')
-hook('UserPromptSubmit',{prompt:'start'})
-process.stdin.setRawMode(true)
-process.stdin.on('data',chunk=>{
- if(chunk.includes(19))hook('Stop',{last_assistant_message:'DONE: still the same session'})
-})
-hook('Stop',{last_assistant_message:'BLOCKED: waits for the new version'})
-`,
+  upgradeClaude({
+    pidFile: join(work, "pids"),
+    done: "DONE: still the same session",
+    blocked: "BLOCKED: waits for the new version",
+  }),
   { mode: 0o755 },
 );
 const button = (p: Page, name: string) =>
@@ -195,10 +186,11 @@ writeFileSync(
 writeFileSync(
   join(bin, "npm"),
   `#!/bin/sh
+set -e
 if [ "$1" != ci ]; then exec ${JSON.stringify(run("which", "npm"))} "$@"; fi
 echo "$PWD" >> ${JSON.stringify(join(work, "npm"))}
-cp -Rc ${JSON.stringify(realpathSync("node_modules"))} node_modules
-cp package-lock.json node_modules/.package-lock.json
+/bin/cp -Rc ${JSON.stringify(realpathSync("node_modules"))} node_modules
+/bin/cp package-lock.json node_modules/.package-lock.json
 `,
   { mode: 0o755 },
 );

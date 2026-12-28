@@ -3,13 +3,12 @@
 // and the macOS permissions tied to it, stay as they are.
 import {
   constants,
-  cpSync,
   existsSync,
-  mkdirSync,
   readdirSync,
   realpathSync,
   rmSync,
 } from "node:fs";
+import { cp, mkdir, rm } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { basename, isAbsolute, join, relative } from "node:path";
 import { readJSONSafe, writeJSON } from "./fs";
@@ -44,20 +43,33 @@ export class Kept {
     return saved && NAME.test(saved.name) ? saved : undefined;
   }
   // Put a checked build where it can start from, next to its packages.
-  stage(from: string, id: string) {
+  async stage(from: string, id: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const to = join(this.dir, id + "-" + randomBytes(3).toString("hex"));
-    mkdirSync(to, { recursive: true, mode: 0o700 });
-    cpSync(join(from, "out"), join(to, "out"), { recursive: true });
-    // Its "type" makes the built files ES modules.
-    cpSync(join(from, "package.json"), join(to, "package.json"));
-    // Cloned where the disk can, so a version takes little extra space.
-    cpSync(this.modules, join(to, "node_modules"), {
-      recursive: true,
-      mode: constants.COPYFILE_FICLONE,
-    });
-    return to;
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    await mkdir(to, { mode: 0o700 });
+    const filter = () => {
+      signal?.throwIfAborted();
+      return true;
+    };
+    try {
+      await cp(join(from, "out"), join(to, "out"), { recursive: true, filter });
+      await cp(join(from, "package.json"), join(to, "package.json"), {
+        filter,
+      });
+      await cp(this.modules, join(to, "node_modules"), {
+        recursive: true,
+        mode: constants.COPYFILE_FICLONE,
+        filter,
+      });
+      signal?.throwIfAborted();
+      return to;
+    } catch (e) {
+      await rm(to, { recursive: true, force: true });
+      throw e;
+    }
   }
-  // The folder of the version the next launch starts, if not the installed app.
+  // The folder of the version the next launch starts, if any.
   get next() {
     const saved = this.read();
     return saved && join(this.dir, saved.name);

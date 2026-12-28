@@ -26,7 +26,7 @@ const state = realpathSync(mkdtempSync(join(tmpdir(), "molt-self-")));
 const project = join(state, "project"),
   parallel = join(state, "parallel"),
   bin = join(state, "bin");
-renameSync(snapshot(process.cwd()).dir, project);
+renameSync((await snapshot(process.cwd())).dir, project);
 cpSync("out", join(project, "out"), { recursive: true });
 for (const path of [parallel, bin]) mkdirSync(path);
 standIns(bin);

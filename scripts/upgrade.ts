@@ -1,5 +1,6 @@
+import { upgradeClaude } from "./upgrade-cli";
 import type { Page } from "playwright";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   mkdirSync,
   writeFileSync,
@@ -11,7 +12,7 @@ import {
 import assert from "node:assert/strict";
 import { snapshot } from "../src/main/update";
 import { launch, offScreen } from "./launch";
-const { dir } = snapshot(process.cwd());
+const { dir } = await snapshot(process.cwd());
 cpSync("out", join(dir, "out"), { recursive: true });
 const data = join(dir, "profile");
 const bin = join(dir, "bin");
@@ -20,23 +21,12 @@ mkdirSync(bin);
 writeFileSync(join(bin, "package.json"), JSON.stringify({ type: "commonjs" }));
 writeFileSync(
   join(bin, "claude"),
-  `#!/usr/bin/env node
-const fs=require('node:fs')
-const {hooks}=JSON.parse(process.argv[3])
-function hook(name,fields={}){
- return JSON.parse(require('node:child_process').execSync(hooks[name][0].hooks[0].command,{input:JSON.stringify({hook_event_name:name,...fields})}))
-}
-fs.appendFileSync('pids',String(process.pid)+'\\n')
-hook('SessionStart')
-hook('UserPromptSubmit',{prompt:'start'})
-process.stdin.setRawMode(true)
-process.stdin.on('data',chunk=>{
- fs.appendFileSync('typed',chunk)
- if(chunk.includes(19))hook('Stop',{last_assistant_message:'DONE: next instruction verified'})
-})
-console.log('SESSION '+process.pid)
-hook('Stop',{last_assistant_message:'BLOCKED: needs new build'})
-`,
+  upgradeClaude({
+    pidFile: "pids",
+    trace: true,
+    done: "DONE: next instruction verified",
+    blocked: "BLOCKED: needs new build",
+  }),
   { mode: 0o755 },
 );
 // The parallel lane runs with Codex, to show that a swap keeps its provider.
