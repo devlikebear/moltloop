@@ -112,3 +112,11 @@ test("opening a folder and slot reuses its lane or makes one", () => {
   expect(lanes.current).toBe(other);
   expect(lanes.list.length).toBe(3);
 });
+test("new lanes stay within the recoverable history slots", () => {
+  const lanes = new Lanes(make, "/a");
+  for (let i = 1; i < 32; i++) expect(lanes.spawn("/a").slot).toBe(i);
+  expect(() => lanes.spawn("/a")).toThrow();
+  expect(lanes.list).toHaveLength(32);
+  lanes.close(lanes.list[15].id);
+  expect(lanes.spawn("/a").slot).toBe(15);
+});

@@ -1,4 +1,5 @@
-import { cpSync, existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { cp, rm, symlink } from "node:fs/promises";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -8,18 +9,32 @@ import { readJSONSafe, writeJSON } from "./fs";
 export function checkpoint(file: string, value: unknown) {
   writeJSON(file, value);
 }
-export function snapshot(root: string) {
-  const dir = mkdtempSync(join(tmpdir(), "molt-version-"));
+export async function snapshot(root: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const before = fingerprint(root);
-  for (const item of inputs)
-    cpSync(join(root, item), join(dir, item), { recursive: true });
-  // Needed only to package the app: its icons.
-  if (existsSync(join(root, "build")))
-    cpSync(join(root, "build"), join(dir, "build"), { recursive: true });
-  symlinkSync(join(root, "node_modules"), join(dir, "node_modules"), "dir");
-  if (fingerprint(dir) !== before || fingerprint(root) !== before)
-    throw Error("빌드 준비 중 코드가 바뀌었습니다");
-  return { dir, id: before, hashes: manifest(dir) };
+  const dir = mkdtempSync(join(tmpdir(), "molt-version-"));
+  try {
+    const files = existsSync(join(root, "build"))
+      ? [...inputs, "build"]
+      : inputs;
+    for (const item of files) {
+      await cp(join(root, item), join(dir, item), {
+        recursive: true,
+        filter: () => {
+          signal?.throwIfAborted();
+          return true;
+        },
+      });
+    }
+    await symlink(join(root, "node_modules"), join(dir, "node_modules"), "dir");
+    signal?.throwIfAborted();
+    if (fingerprint(dir) !== before || fingerprint(root) !== before)
+      throw Error("빌드 준비 중 코드가 바뀌었습니다");
+    return { dir, id: before, hashes: manifest(dir) };
+  } catch (e) {
+    await rm(dir, { recursive: true, force: true });
+    throw e;
+  }
 }
 // The content of a commit in a folder of its own. The repository's checkout,
 // branches and uncommitted changes are not involved.

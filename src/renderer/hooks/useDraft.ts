@@ -1,45 +1,36 @@
 import { useEffect, useRef } from "react";
 import type { Draft } from "../../shared";
-// Every keystroke changes the draft, and each save is a synchronous file
-// write in the main process: wait for a pause in typing instead.
 export const DRAFT_DELAY = 300;
-// Saves the draft after a pause. A pending draft is written at once when the
-// view goes away (unmount, epoch change, window unload). When main has already
-// moved to another scope it drops that late write, so flush before any action
-// that can change the scope.
-export function useDraft(scope: string, enabled: boolean, data: Draft) {
-  const latest = useRef(data);
-  const live = useRef({ scope, enabled });
-  const sent = useRef("");
+
+// Both composers flush on navigation and window close. The ordinary draft
+// still uses its one-way IPC so a lane switch cannot overtake its save.
+export function useDraftFlush(key: string, save: () => void) {
+  const latest = useRef(save);
+  latest.current = save;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  latest.current = data;
-  live.current = { scope, enabled };
-  const json = JSON.stringify(data);
-  const cancel = () => {
+  const flush = () => {
     clearTimeout(timer.current);
-    timer.current = undefined;
-  };
-  const send = (value: Draft) => {
-    cancel();
-    if (!live.current.enabled) return;
-    const text = JSON.stringify(value);
-    if (text === sent.current) return;
-    sent.current = text;
-    window.loop.draft?.(live.current.scope, value);
+    latest.current();
   };
   useEffect(() => {
-    cancel();
-    if (enabled && json !== sent.current)
-      timer.current = setTimeout(() => send(latest.current), DRAFT_DELAY);
-  }, [json, enabled]);
+    timer.current = setTimeout(flush, DRAFT_DELAY);
+    return () => clearTimeout(timer.current);
+  }, [key]);
   useEffect(() => {
-    const unload = () => send(latest.current);
-    window.addEventListener("beforeunload", unload);
+    window.addEventListener("beforeunload", flush);
     return () => {
-      window.removeEventListener("beforeunload", unload);
-      send(latest.current);
+      window.removeEventListener("beforeunload", flush);
+      flush();
     };
   }, []);
-  // Write the pending draft now.
-  return () => send(latest.current);
+  return flush;
+}
+export function useDraft(scope: string, enabled: boolean, data: Draft) {
+  const sent = useRef("");
+  const key = JSON.stringify([scope, enabled, data]);
+  return useDraftFlush(key, () => {
+    if (!enabled || key === sent.current) return;
+    window.loop.draft?.(scope, data);
+    sent.current = key;
+  });
 }

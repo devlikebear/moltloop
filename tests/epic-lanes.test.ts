@@ -256,3 +256,63 @@ test("the integration check runs each command in its own folder", async () => {
   expect(bad.text).toMatch(/exit 3[\s\S]*login broke/);
   expect(existsSync(join(repo, "never"))).toBe(false);
 });
+test("failed PTY startup preserves the prepared link for retry", async () => {
+  const { port, lanes } = setup(),
+    t = task();
+  fake.spawn.mockImplementationOnce(() => {
+    throw Error("spawn failed");
+  });
+  await expect(port.start(t, "brief")).rejects.toThrow("spawn failed");
+  expect(t).toMatchObject({ slot: 0, task: 1 });
+  await port.resume({ root: repo, slot: 0, task: 1 }, t, "retry");
+  expect(lanes.find(repo)?.session.memory.task).toBe(1);
+  expect(lanes.list.filter((l) => l.root === repo)).toHaveLength(1);
+});
+test("a cancelled startup does not spawn a PTY", async () => {
+  const { port } = setup(),
+    job = new AbortController();
+  const opening = port.start(task(), "brief", undefined, job.signal);
+  job.abort();
+  await expect(opening).rejects.toThrow();
+  expect(fake.spawn).not.toHaveBeenCalled();
+});
+test("a launch error releases hook resources and permits reopening", async () => {
+  const { agentOf } = await import("../src/main/provider");
+  const { port, lanes } = setup(),
+    t = task();
+  let path = "";
+  const launch = vi
+    .spyOn(agentOf("claude"), "launch")
+    .mockImplementationOnce(async (options) => {
+      path = options.hook;
+      throw Error("launch failed");
+    });
+  try {
+    await expect(port.start(t, "brief")).rejects.toThrow("launch failed");
+    expect(path).toBeTruthy();
+    expect(existsSync(path)).toBe(false);
+    await port.resume({ root: repo, slot: 0, task: 1 }, t, "retry");
+    expect(lanes.find(repo)?.session.pty).toBeDefined();
+  } finally {
+    launch.mockRestore();
+  }
+});
+test("an epic lane is owned throughout startup, before its PTY exists", async () => {
+  const { lanes, port } = setup();
+  const opening = port.start(task(), "brief");
+  const lane = lanes.find(repo)!;
+  expect(lane.pty).toBeUndefined();
+  const close = () => lanes.close(lane.id);
+  try {
+    expect(close).toThrow();
+    lanes.select(lane.id);
+    expect(() => lanes.move("/other")).toThrow();
+    lanes.open("/other", 0);
+    expect(lanes.find(repo)).toBe(lane);
+  } finally {
+    await opening;
+  }
+  expect(lane.pty).toBeDefined();
+  await port.stop({ root: repo, slot: 0, task: 1 });
+  expect(close).not.toThrow();
+});

@@ -105,6 +105,7 @@ function world(
   epics.connect();
   const world = {
     ...w,
+    port,
     w,
     epics,
     settle: async () => {
@@ -465,4 +466,247 @@ test("idle only when nothing would be lost by replacing the manager", async () =
   // Waiting for an answer at the moment.
   await w.end("api", { halted: "BLOCKED: x" });
   expect(w.epics.idle()).toBe(false);
+});
+
+function gate() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  return { wait, release };
+}
+test("pause invalidates queued launches even while a different start is pending", async () => {
+  const w = world(),
+    g = gate(),
+    start = w.port.start;
+  w.port.start = async (...args) => {
+    await g.wait;
+    return start(...args);
+  };
+  w.answers.push(say(create("api", "/api"), create("web", "/web")));
+  w.begin();
+  await w.settle();
+  const paused = w.epics.pause(w.epic.id);
+  g.release();
+  await paused;
+  await w.settle();
+  expect(w.calls).not.toContain("start web");
+  expect(w.lane("api").live).toBe(false);
+  w.epics.resume(w.epic.id, "");
+  await w.settle();
+  expect(w.calls.filter((c) => c === "start web")).toHaveLength(1);
+  expect(w.lane("api").live).toBe(true);
+});
+test("a stopped worker in a paused epic no longer occupies its folder", async () => {
+  const w = await begun(create("api", "/api"));
+  await w.epics.pause(w.epic.id);
+  w.answers.push(say(create("second", "/api")));
+  const second = w.begin();
+  await w.settle();
+  expect(second.tasks[0].state).toBe("running");
+  expect(second.calls).toBe(1);
+  w.epics.resume(w.epic.id, "");
+  await w.settle();
+  expect(w.task("api").state).toBe("waiting");
+  expect(w.prompts).toHaveLength(2);
+});
+test.each(["", "again"])(
+  "retry waits for stop before opening or sending %s",
+  async (text) => {
+    const w = await begun(create("api", "/api")),
+      g = gate(),
+      stop = w.port.stop;
+    w.port.stop = async (l) => {
+      await g.wait;
+      return stop(l);
+    };
+    w.answers.push(say({ kind: "retry", task: "api", reason: "r", text }));
+    await w.end("api", { halted: "failed" });
+    const before = w.calls.slice();
+    g.release();
+    await w.settle();
+    expect(before).toEqual(["start api"]);
+    expect(w.calls).toEqual(["start api", "stop /api#0", "resume api"]);
+    expect(w.task("api").state).toBe("running");
+  },
+);
+test.each([true, false])(
+  "final verification waits for wrap-up, success %s",
+  async (ok) => {
+    const w = await begun(create("api", "/api"), create("web", "/web"));
+    w.lane("web").finishing = true;
+    const verify = vi.spyOn(w.port, "verify");
+    w.answers.push(say({ kind: "complete", reason: "ok" }));
+    await w.done("api");
+    expect(verify).not.toHaveBeenCalled();
+    expect(w.epic.state).toBe("verifying");
+    await w.end("web", {
+      finishing: false,
+      live: false,
+      ...(ok ? { finished: "완료" } : { halted: "merge failed" }),
+    });
+    expect(verify).toHaveBeenCalledTimes(ok ? 1 : 0);
+    expect(w.epic.state).toBe(ok ? "done" : "attention");
+  },
+);
+test("a failed shutdown prevents verification and completion", async () => {
+  const w = await begun(create("api", "/api"), create("web", "/web"));
+  const stop = w.port.stop;
+  w.port.stop = async (l) => {
+    if (l.root === "/web") throw Error("timeout");
+    return stop(l);
+  };
+  const verify = vi.spyOn(w.port, "verify");
+  w.answers.push(say({ kind: "complete", reason: "ok" }));
+  await w.done("api");
+  expect(verify).not.toHaveBeenCalled();
+  expect(w.epic.state).toBe("attention");
+});
+test("failed retry shutdown waits for a person instead of sending to the old session", async () => {
+  const w = await begun(create("api", "/api"));
+  w.port.stop = async () => {
+    throw Error("timeout");
+  };
+  w.answers.push(say({ kind: "retry", task: "api", text: "new", reason: "r" }));
+  await w.end("api", { halted: "failed" });
+  expect(w.calls).toEqual(["start api"]);
+  expect(w.epic.state).toBe("attention");
+});
+test("shutdown precedes verification and a new attempt cannot overlap pause", async () => {
+  const w = await begun(create("api", "/api"), create("web", "/web")),
+    g = gate(),
+    stop = w.port.stop;
+  w.port.stop = async (l) => {
+    if (l.root === "/web") await g.wait;
+    return stop(l);
+  };
+  const paused = w.epics.pause(w.epic.id);
+  expect(() => w.epics.resume(w.epic.id, "")).toThrow();
+  g.release();
+  await paused;
+  w.epics.resume(w.epic.id, "");
+  await w.settle();
+  const atVerify: boolean[] = [];
+  w.port.verify = async () => {
+    atVerify.push(w.lane("web").live);
+    return { ok: true, text: "PASS" };
+  };
+  w.answers.push(say({ kind: "complete", reason: "ok" }));
+  await w.done("api");
+  expect(atVerify).toEqual([false]);
+});
+test("the next task in the folder waits for the completed PTY to actually exit", async () => {
+  const w = await begun(
+    create("one", "/api"),
+    create("two", "/api", { after: ["one"] }),
+  );
+  const g = gate(),
+    stop = w.port.stop;
+  w.port.stop = async (l) => {
+    await g.wait;
+    return stop(l);
+  };
+  await w.done("one");
+  const before = w.calls.slice();
+  g.release();
+  await w.settle();
+  expect(before).toEqual(["start one"]);
+  expect(w.calls).toEqual(["start one", "stop /api#0", "start two"]);
+});
+test("cancelling a worker cannot record a finished goal after a failed exit", async () => {
+  const w = await begun(create("one", "/api"), create("two", "/web"));
+  w.port.stop = async () => {
+    throw Error("still running");
+  };
+  w.answers.push(
+    say({ kind: "cancel", task: "two", reason: "no longer needed" }),
+  );
+  await w.end("one", { halted: "failed" });
+  expect(w.lane("two").finished).toBe("");
+  expect(w.epic.state).toBe("attention");
+});
+test("pause waits for all sibling shutdowns even if one fails early", async () => {
+  const w = await begun(create("one", "/api"), create("two", "/web"));
+  const g = gate(),
+    stop = w.port.stop;
+  w.port.stop = async (l) => {
+    if (l.root === "/api") throw Error("failed");
+    await g.wait;
+    return stop(l);
+  };
+  const pause = w.epics.pause(w.epic.id).catch((e) => e);
+  await w.settle();
+  const idle = w.epics.idle();
+  g.release();
+  expect(await pause).toBeInstanceOf(Error);
+  expect(idle).toBe(false);
+  expect(w.epic.state).toBe("attention");
+});
+test("a final check reserves its folders until the verdict", async () => {
+  const w = await begun(create("one", "/api")),
+    g = gate();
+  w.port.verify = async () => {
+    await g.wait;
+    return { ok: true, text: "pass" };
+  };
+  w.answers.push(say({ kind: "complete", reason: "done" }));
+  await w.done("one");
+  expect(w.epic.state).toBe("verifying");
+  w.answers.push(say(create("two", "/api")));
+  const second = w.begin();
+  await w.settle();
+  const before = second.tasks[0].state;
+  g.release();
+  await w.settle();
+  expect(before).toBe("waiting");
+  expect(second.tasks[0].state).toBe("running");
+});
+test("two epics with the same scope can both quiesce and verify in turn", async () => {
+  const w = await begun(create("a", "/api"));
+  w.answers.push(say(create("b", "/web")));
+  const other = w.begin();
+  await w.settle();
+  expect(w.task("a").state).toBe("running");
+  expect(other.tasks[0].state).toBe("running");
+  // Both have entered the verification phase with an optional worker still live.
+  w.epic.state = other.state = "verifying";
+  w.epics.poke();
+  await w.settle();
+  expect([w.epic.state, other.state]).toEqual(["done", "done"]);
+});
+test("pausing queued work does not wait for another epic's startup", async () => {
+  const w = world(),
+    g = gate(),
+    start = w.port.start;
+  w.port.start = async (...args) => {
+    await g.wait;
+    return start(...args);
+  };
+  w.answers.push(say(create("first", "/api")));
+  w.begin();
+  await w.settle();
+  w.answers.push(say(create("second", "/web")));
+  const other = w.begin();
+  await w.settle();
+  let paused = false;
+  const result = w.epics.pause(other.id).then(() => (paused = true));
+  await w.settle();
+  const before = paused;
+  g.release();
+  await result;
+  await w.settle();
+  expect(before).toBe(true);
+  expect(w.calls).toEqual(["start first"]);
+});
+test("a stopped epic still owns a folder until its local wrap-up ends", async () => {
+  const w = await begun(create("api", "/api"));
+  const worker = w.lane("api");
+  worker.finishing = true;
+  await w.epics.stop(w.epic.id);
+  w.answers.push(say(create("next", "/api")));
+  const second = w.begin();
+  await w.settle();
+  expect(second.tasks[0].state).toBe("waiting");
+  Object.assign(worker, { finishing: false, live: false, running: false });
+  w.epics.poke();
+  await w.settle();
+  expect(second.tasks[0].state).toBe("running");
 });

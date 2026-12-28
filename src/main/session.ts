@@ -1,6 +1,6 @@
-import { createServer } from "node:net";
-import { join } from "node:path";
-import { mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { openHooks } from "./session-hooks";
+import { waitForExit } from "./terminal-exit";
+import { realpathSync } from "node:fs";
 import { checkFolder } from "./epic-trust";
 import type { FolderTrust } from "../epic";
 import { spawn, type IPty } from "node-pty";
@@ -646,18 +646,7 @@ export class Session {
     const term = this.pty;
     let cleaning = false;
     try {
-      if (term)
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(
-            () => reject(Error("세션 종료 확인 필요")),
-            5000,
-          );
-          term.onExit(() => {
-            clearTimeout(timer);
-            resolve();
-          });
-          term.kill();
-        });
+      if (term) await waitForExit(term, () => term.kill());
       if (this.pty === term) this.pty = undefined;
       this.waiting = false;
       job.signal.throwIfAborted();
@@ -748,59 +737,52 @@ export class Session {
       ]),
     ];
   }
-  async open(root: string, resume: boolean, trust?: FolderTrust[]) {
+  // An epic reserves its session through worktree preparation and PTY startup.
+  preparing = false;
+  private opening = false;
+  async open(
+    root: string,
+    resume: boolean,
+    trust?: FolderTrust[],
+    signal?: AbortSignal,
+  ) {
+    if (this.opening || this.pty) throw Error("실행 중입니다");
+    signal?.throwIfAborted();
+    this.opening = true;
+    try {
+      await this.openTerminal(root, resume, trust, signal);
+    } finally {
+      this.opening = false;
+    }
+  }
+  private async openTerminal(
+    root: string,
+    resume: boolean,
+    trust?: FolderTrust[],
+    signal?: AbortSignal,
+  ) {
     const { agent } = this;
     const file = agent.binary();
     if (!file) throw Error(agent.missing);
-    if (this.pty) throw Error("실행 중입니다");
-    const dir = mkdtempSync("/tmp/molt-"),
-      path = join(dir, "events"),
-      // The hook runs from this session's private folder, not the folder the
-      // app was started in: a packaged app starts in "/" and has no scripts.
-      hook = join(dir, "hook.mts");
-    writeFileSync(hook, __HOOK_SOURCE__, { mode: 0o600 });
     const channel = this.channel;
-    const server = createServer((socket) => {
-      let data = "";
-      // The CLI cancelled the hook (Esc, timeout): stop its work.
-      const gone = new AbortController();
-      socket.on("close", () => gone.abort());
-      socket.on("error", () => {});
-      socket.on("data", (part) => {
-        data += part;
-        if (data.endsWith("\n")) {
-          Promise.resolve()
-            .then(() => channel.owner.hook(JSON.parse(data), gone.signal))
-            .then(
-              (r) => socket.end(JSON.stringify(r)),
-              () => socket.end("{}"),
-            );
-        }
-      });
-    });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(path, resolve);
-    });
-    this.halt();
-    this.root = root;
-    this.failures = [];
-    this.auto = true;
-    this.count = 0;
-    this.dirty = false;
-    this.interrupted = false;
-    this.failure = undefined;
-    this.status = STARTING;
-    this.waiting = true;
-    this.reason = this.halted = "";
-    this.running = false;
-    const cleanup = () =>
-      server.close(() => {
-        try {
-          rmSync(dir, { recursive: true, force: true });
-        } catch {}
-      });
+    const { hook, path, cleanup } = await openHooks(
+      __HOOK_SOURCE__,
+      (data, gone) => channel.owner.hook(JSON.parse(data), gone),
+    );
     try {
+      signal?.throwIfAborted();
+      this.halt();
+      this.root = root;
+      this.failures = [];
+      this.auto = true;
+      this.count = 0;
+      this.dirty = false;
+      this.interrupted = false;
+      this.failure = undefined;
+      this.status = STARTING;
+      this.waiting = true;
+      this.reason = this.halted = "";
+      this.running = false;
       const ws = this.policy()?.ws;
       const { args, env } = await agent.launch({
         trustedRoot: trust ? root : undefined,
@@ -826,6 +808,7 @@ export class Session {
         )
           throw Error("승인 범위를 벗어난 작업 폴더입니다");
       }
+      signal?.throwIfAborted();
       const term = spawn(file, args, {
         cwd: root,
         name: "xterm-256color",

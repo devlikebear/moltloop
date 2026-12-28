@@ -98,3 +98,10 @@ test("only a draft with something written is carried to another folder", () => {
   expect(written({ ...empty, chat: [{ role: "user", text: "x" }] })).toBe(true);
   expect(written({ ...empty, goalFiles: ["/a.png"] })).toBe(true);
 });
+test("a cancelled folder snapshot rejects rather than returning a candidate", async () => {
+  const { snapshot } = await import("../src/main/update");
+  const job = new AbortController();
+  const promise = snapshot(process.cwd(), job.signal);
+  job.abort();
+  await expect(promise).rejects.toThrow();
+});

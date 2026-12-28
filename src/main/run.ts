@@ -42,18 +42,51 @@ export type Run<T> = {
 export function run<T>(options: Run<T>) {
   const { signal, cancelMessage } = options;
   return new Promise<T>((resolve, reject) => {
-    const child = spawn(options.file, options.args, {
-      cwd: options.cwd,
-      signal,
-      timeout: options.timeout,
-    });
-    const cancelled = () => cancelMessage !== undefined && signal.aborted;
+    const aborted = () =>
+      cancelMessage !== undefined ? Error(cancelMessage) : signal.reason;
+    if (signal.aborted) return reject(aborted());
+    const child = spawn(options.file, options.args, { cwd: options.cwd });
     const chunks: string[] = [];
-    child.stdout.setEncoding("utf8").on("data", (s) => chunks.push(s));
+    let stopped = false;
+    let failure: unknown;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      clearTimeout(timer);
+      clearTimeout(grace);
+      signal.removeEventListener("abort", cancel);
+    };
+    const stop = (reason: unknown) => {
+      if (stopped) return;
+      stopped = true;
+      failure = reason;
+      cleanup();
+      child.kill("SIGTERM");
+      grace = setTimeout(() => {
+        child.kill("SIGKILL");
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+        reject(reason);
+      }, 250);
+    };
+    const cancel = () => stop(aborted());
+    const timer = setTimeout(
+      () => stop(Error("CLI 실행 시간 초과")),
+      options.timeout,
+    );
+    signal.addEventListener("abort", cancel, { once: true });
+    child.stdout.setEncoding("utf8").on("data", (s) => {
+      if (!stopped) chunks.push(s);
+    });
     child.stderr.resume();
-    child.on("error", (e) => reject(cancelled() ? Error(cancelMessage) : e));
-    child.on("close", (code) => {
-      if (cancelled()) return reject(Error(cancelMessage));
+    child.once("error", (e) => {
+      cleanup();
+      reject(stopped ? failure : e);
+      stopped = true;
+    });
+    child.once("close", (code) => {
+      cleanup();
+      if (stopped) return reject(failure);
       try {
         resolve(options.parse(chunks, code));
       } catch (e) {

@@ -14,7 +14,8 @@ import {
   type Turn,
 } from "../../shared";
 import { selectionLabel } from "../../models";
-import { DRAFT_DELAY } from "../hooks/useDraft";
+import { useDraftFlush } from "../hooks/useDraft";
+import { DraftWriter } from "../hooks/draft-writer";
 import { lines, name, reason, tilde } from "../ui";
 import { Field } from "./ContractFields";
 import { Icon } from "./Icon";
@@ -39,26 +40,34 @@ function useEpicDraft(s: AppState) {
   const [draft, set] = useState<EpicDraft>(
     () => s.epicDraft ?? { ...EMPTY, provider: s.lastProvider },
   );
-  const latest = useRef(draft);
-  const saved = useRef(draft);
-  latest.current = draft;
-  const save = () => {
-    if (saved.current === latest.current) return;
-    saved.current = latest.current;
-    // An unfinished model ID is not accepted yet: the next save has it.
-    call("draft", { draft: latest.current }).catch(() => {});
-  };
-  useEffect(() => {
-    const timer = setTimeout(save, DRAFT_DELAY);
-    return () => clearTimeout(timer);
-  }, [draft]);
-  useEffect(() => () => save(), []);
+  const [writer] = useState(() => new DraftWriter(draft));
+  const [failure, setFailure] = useState("");
+  const starting = useRef(false);
+  const flush = useDraftFlush(JSON.stringify(draft), () => {
+    if (starting.current || s.preview) return;
+    void writer.save(
+      draft,
+      async (value) => {
+        setFailure("");
+        await call("draft", { draft: value });
+      },
+      (e) => setFailure(reason(e)),
+    );
+  });
   return {
     draft,
+    failure,
+    flush,
     patch: (change: Partial<EpicDraft>) => set((d) => ({ ...d, ...change })),
-    // Started: nothing is left to save.
-    drop: () => {
-      saved.current = latest.current;
+    async start(work: () => Promise<void>) {
+      flush();
+      starting.current = true;
+      try {
+        await work();
+        writer.drop();
+      } finally {
+        starting.current = false;
+      }
     },
   };
 }
@@ -69,7 +78,7 @@ export function EpicCompose({
   s: AppState;
   report: (text: string) => void;
 }) {
-  const { draft, patch, drop } = useEpicDraft(s);
+  const { draft, patch, start, failure, flush } = useEpicDraft(s);
   const [projects, list] = useState<ProjectSummary[]>([]);
   const [thinking, think] = useState(false);
   const [pending, lock] = useState(false);
@@ -154,8 +163,9 @@ export function EpicCompose({
         start={(trust) =>
           attempt(async () => {
             // Approves exactly what is on screen: main compares it again.
-            await call("start", { draft, approval: review.approval, trust });
-            drop();
+            await start(() =>
+              call("start", { draft, approval: review.approval, trust }),
+            );
           })
         }
       />
@@ -173,6 +183,14 @@ export function EpicCompose({
       <div className="scroll">
         <div className="column">
           <h1>여러 프로젝트에 걸친 어떤 목표인가요?</h1>
+          {failure && (
+            <p role="alert">
+              초안을 저장하지 못했습니다 · {failure}{" "}
+              <button type="button" onClick={flush}>
+                다시 저장
+              </button>
+            </p>
+          )}
           <ProviderPicker
             s={s}
             legend="오케스트레이터"

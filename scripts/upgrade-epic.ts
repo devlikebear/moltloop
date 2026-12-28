@@ -11,7 +11,7 @@ const old = await snapshotCommit(
   process.cwd(),
   "3009857724d5a0785284a6d3e753c9bf08764ec5",
 );
-const { dir, id } = snapshot(process.cwd());
+const { dir, id } = await snapshot(process.cwd());
 try {
   symlinkSync(
     join(process.cwd(), "node_modules"),

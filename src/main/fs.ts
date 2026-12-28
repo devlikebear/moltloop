@@ -53,13 +53,15 @@ export function readJSONSafe<T>(file: string, fallback: T): T {
 }
 // JSON Lines: one value per line. Blank and corrupt lines are skipped so one
 // bad line never loses the rest.
-export function parseJSONL<T>(text: string): T[] {
+export function parseJSONL<T>(text: string, onBad?: () => void): T[] {
   const rows: T[] = [];
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
       rows.push(JSON.parse(line) as T);
-    } catch {}
+    } catch {
+      onBad?.();
+    }
   }
   return rows;
 }

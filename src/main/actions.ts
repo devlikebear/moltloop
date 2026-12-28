@@ -64,7 +64,10 @@ export function actions(tools: Tools): Partial<Record<ActName, Handler>> {
       if (busy() || host.session.sending) throw Error("입력 처리 중입니다");
       host.pick(Number(raw));
     },
-    "lane-close": ({ raw }) => host.close(Number(raw)),
+    "lane-close"({ raw }) {
+      if (busy()) throw Error("작업 시작 중입니다");
+      host.close(Number(raw));
+    },
     // A parallel goal starts the way a new goal does: write it and refine it
     // first, then settle its folder before starting. The new lane opens in
     // the shown lane's folder, or the last chosen one; a shown lane with no
@@ -131,7 +134,16 @@ async function run(
 ) {
   const { session, root } = host;
   const { memory } = session;
-  if (session.pty || session.running || busy()) throw Error("실행 중입니다");
+  const scope = host.scope();
+  const assertOwner = (path?: string) => {
+    if (host.session !== session || host.scope() !== scope)
+      throw Error(
+        "작업 창이 바뀌어 시작을 취소했습니다" +
+          (path ? " · 준비된 워크트리: " + path : ""),
+      );
+  };
+  if (session.pty || session.running || session.preparing || busy())
+    throw Error("실행 중입니다");
   if (!host.chosen()) throw Error("프로젝트 폴더를 먼저 선택하세요");
   starting(true);
   try {
@@ -195,6 +207,7 @@ async function run(
           )
         : undefined;
       if (workspace?.repo) workspace.approval = approval(workspace, agreed);
+      assertOwner(workspace?.path);
       host.begin(goal, agreed, workspace, provider);
       remember(root, raw);
     }
@@ -212,6 +225,7 @@ async function run(
               cancelId: 2,
             })
           ).response;
+        assertOwner();
         if (repair === 2) return;
         if (repair !== 1) {
           session.resumePublication();

@@ -44,8 +44,9 @@ export function historyFile(dir: string, root: string, slot = 0) {
 // A corrupt line (a crash mid-append, a manual edit) is skipped rather than
 // losing the whole history; bad counts the lines skipped.
 export function parseHistory(text: string) {
-  const lines = text.split("\n").filter((l) => l.trim()).length;
-  const rows = parseJSONL<Entry>(text).filter(
+  let bad = 0;
+  const parsed = parseJSONL<Entry>(text, () => bad++);
+  const rows = parsed.filter(
     (r) =>
       !!r &&
       typeof r === "object" &&
@@ -54,7 +55,7 @@ export function parseHistory(text: string) {
       typeof r.text === "string" &&
       typeof r.time === "string",
   );
-  return { rows, bad: lines - rows.length };
+  return { rows, bad: bad + parsed.length - rows.length };
 }
 // How one task ended, from its own rows: the last "finished" row, unless a
 // later instruction reopened it. Empty while work remains.

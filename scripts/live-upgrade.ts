@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 const home = process.cwd();
-const { dir, id } = snapshot(home);
+const { dir, id } = await snapshot(home);
 const profile = join(dir, "profile");
 const old = join(dir, "src/main/index.ts");
 const source = readFileSync(old, "utf8");
