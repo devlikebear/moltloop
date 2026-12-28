@@ -293,6 +293,7 @@ export type Output = { epoch: number; text: string };
 // Commands of the application menu, handled by the window.
 export type MenuCommand =
   | "new"
+  | "epic"
   | "close"
   | "memory"
   | "sidebar"

@@ -118,8 +118,86 @@ try {
   }, web);
   const button = (name: string | RegExp) =>
     p!.getByRole("button", { name, exact: typeof name === "string" });
-  await button("새 에픽").click();
   const form = p.getByRole("region", { name: "새 에픽" });
+  const side = p.getByRole("navigation", { name: "작업 목록" });
+  const sideEpic = side.getByRole("button", { name: "새 에픽" });
+  const home = p.getByRole("region", { name: "홈" });
+  const goal = p.getByLabel("목표", { exact: true });
+  // Right under the parallel button, with its shortcut.
+  await sideEpic.waitFor();
+  assert.deepEqual(
+    (await side.locator(".new").allInnerTexts()).map((t) =>
+      t.replace(/\s+/g, " ").trim(),
+    ),
+    ["새 병렬 작업 ⌘T", "새 에픽 ⇧⌘T"],
+  );
+  // The menu item behind the shortcut. The hidden window takes no keys.
+  const shortcut = () =>
+    app.evaluate(({ Menu }) => {
+      const item = Menu.getApplicationMenu()!
+        .items.find((i) => i.label === "작업")!
+        .submenu!.items.find((i) => i.label === "새 에픽")!;
+      item.click();
+      return item.accelerator;
+    });
+  // From the work screen: the goal being typed is still there afterwards,
+  // and so is the epic's.
+  await button("작업 화면으로 →").click();
+  await goal.fill("half written goal");
+  assert.equal(await sideEpic.getAttribute("aria-pressed"), "false");
+  await sideEpic.click();
+  await form.getByLabel("에픽 목표").fill("half written epic");
+  assert.equal(await sideEpic.getAttribute("aria-pressed"), "true");
+  await p.screenshot({ path: join(dir, "epic-sidebar.png") });
+  await button("홈").click();
+  await home.waitFor();
+  // Remounted from what main saved, not only from what the window kept.
+  await p.reload();
+  await button("작업 화면으로 →").click();
+  assert.equal(await goal.inputValue(), "half written goal");
+  // The shortcut works with the sidebar hidden.
+  await button("사이드바 숨기기").click();
+  await side.waitFor({ state: "detached" });
+  assert.equal(await shortcut(), "CmdOrCtrl+Shift+T");
+  await form.waitFor();
+  assert.equal(
+    await form.getByLabel("에픽 목표").inputValue(),
+    "half written epic",
+  );
+  await button("사이드바 보기").click();
+  // While the app is busy or a preview, neither the button nor the menu
+  // opens it. The window is told so in place of a slow action.
+  await app.evaluate(({ BrowserWindow }) => {
+    const { webContents } = BrowserWindow.getAllWindows()[0];
+    const send = webContents.send.bind(webContents);
+    webContents.send = (channel, value) =>
+      send(
+        channel,
+        channel === "state" ? { ...value, ...(globalThis as any).held } : value,
+      );
+  });
+  const hold = (held: object) =>
+    app.evaluate((_, held) => void ((globalThis as any).held = held), held);
+  for (const held of [{ busy: true }, { preview: true }]) {
+    await hold(held);
+    await button("홈").click();
+    await home.waitFor();
+    assert.ok(await sideEpic.isDisabled());
+    assert.ok(await home.getByRole("button", { name: "새 에픽" }).isDisabled());
+    await shortcut();
+    await p.waitForTimeout(300);
+    assert.equal(await form.count(), 0);
+    await hold({});
+    await button("작업 화면으로 →").click();
+    await goal.waitFor();
+    assert.ok(await sideEpic.isEnabled());
+  }
+  // From home, with the sidebar's button and with its own.
+  await button("홈").click();
+  await sideEpic.click();
+  await form.waitFor();
+  await button("홈").click();
+  await home.getByRole("button", { name: "새 에픽" }).click();
   await form.getByLabel("에픽 목표").fill("social login");
   await form.getByRole("radio", { name: /Claude/ }).waitFor();
   // A folder picked by hand, and taken out again.

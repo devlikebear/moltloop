@@ -61,7 +61,10 @@ try {
     await apply.click();
     await preview.getByText("사용 창 검증 대기", { exact: true }).waitFor();
     await preview.getByText("빌드 " + id.slice(0, 8)).waitFor();
-    await preview.getByRole("button", { name: "새 에픽" }).click();
+    await preview
+      .getByRole("region", { name: "홈" })
+      .getByRole("button", { name: "새 에픽" })
+      .click();
     await preview.getByRole("textbox", { name: "에픽 목표" }).waitFor();
     assert.deepEqual(errors, []);
     console.log("PASS epic upgrade", old.id, "->", id);

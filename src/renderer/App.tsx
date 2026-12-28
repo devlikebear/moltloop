@@ -102,6 +102,12 @@ function Workspace({
       return false;
     });
   };
+  // The epic screen replaces the shown one like an action does: save first.
+  const newEpic = () => {
+    if (s.busy || s.preview) return;
+    f.flush();
+    window.loop.epic("show", { id: "new" }).catch((e) => report(reason(e)));
+  };
   const close = useCallback(() => show(""), [show]);
   useEffect(() => {
     act("ready", enabled ? __BUILD_ID__ : "invalid");
@@ -110,6 +116,7 @@ function Workspace({
   const command = useRef<(name: MenuCommand) => void>(undefined);
   command.current = (name) => {
     if (name === "new") act("lane-new");
+    else if (name === "epic") newEpic();
     else if (name === "memory") show(tab === "memory" ? "" : "memory");
     else if (name === "sidebar") toggle();
     else if (name === "folder") act("folder");
@@ -154,6 +161,7 @@ function Workspace({
         <Sidebar
           s={s}
           act={act}
+          newEpic={newEpic}
           writing={f.goal}
           tab={tab}
           open={show}

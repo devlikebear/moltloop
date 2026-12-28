@@ -9,6 +9,7 @@ import { EPIC_STATES, epicOver } from "../../epic";
 export function Sidebar({
   s,
   act,
+  newEpic,
   writing,
   tab,
   open,
@@ -16,6 +17,7 @@ export function Sidebar({
 }: {
   s: AppState;
   act: Act;
+  newEpic: () => void;
   // The goal being typed in the shown lane.
   writing: string;
   tab: Tab;
@@ -53,6 +55,15 @@ export function Sidebar({
         onClick={() => act("lane-new")}
       >
         <Icon name="plus" /> 새 병렬 작업 <kbd>⌘T</kbd>
+      </button>
+      <button
+        className="new"
+        title="여러 폴더에 걸친 큰 목표를 작업으로 나눠 진행합니다"
+        aria-pressed={s.epic === "new"}
+        disabled={s.busy || s.preview}
+        onClick={newEpic}
+      >
+        <Icon name="plus" /> 새 에픽 <kbd>⇧⌘T</kbd>
       </button>
       {epics.length > 0 && (
         <ul className="epics" aria-label="에픽">

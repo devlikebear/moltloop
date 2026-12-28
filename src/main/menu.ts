@@ -20,6 +20,7 @@ export function installMenu(send: (command: MenuCommand) => void) {
         label: "작업",
         submenu: [
           item("새 병렬 작업", "new", "CmdOrCtrl+T"),
+          item("새 에픽", "epic", "CmdOrCtrl+Shift+T"),
           item("프로젝트 폴더 선택…", "folder", "CmdOrCtrl+O"),
           line,
           item("지시 입력으로 이동", "prompt", "CmdOrCtrl+L"),
