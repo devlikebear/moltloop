@@ -1,3 +1,4 @@
+import { dashboardAccess, tag } from "./dashboard-access";
 import type { Models } from "../models";
 import { app, dialog, Notification, type BrowserWindow } from "electron";
 import { basename, join } from "node:path";
@@ -8,7 +9,6 @@ import {
   existsSync,
   appendFileSync,
   rmSync,
-  statSync,
   symlinkSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -17,14 +17,7 @@ import { Memory } from "./memory";
 import { Session } from "./session";
 import { Lanes } from "./lanes";
 import { Projects } from "./projects";
-import {
-  classify,
-  lastProvider,
-  projectDefaults,
-  parseDraftKey,
-  Scanner,
-  MAX_SLOT,
-} from "./dashboard";
+import { lastProvider, projectDefaults } from "./dashboard";
 import { recent, remember, usable } from "./recent";
 import {
   snapshot,
@@ -80,7 +73,6 @@ import {
   stripAttached,
   written,
   type AppState,
-  type BoardTarget,
   type Contract,
   type Draft,
   type LaneSummary,
@@ -228,7 +220,6 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     dashboard = home;
     epic = id;
   }
-  const scanner = new Scanner(store);
   const registry = new Projects();
   // This app's own source, where self-update looks for a new version.
   let origin = locate(store, home, [...folders, ...registered()]);
@@ -354,12 +345,6 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
       slot: lane.slot,
       task: lane.session.memory.task,
     });
-  const tag = (found: ReturnType<typeof epics.of>) =>
-    found && {
-      id: found.epic.id,
-      goal: found.epic.terms.goal,
-      task: found.task.id,
-    };
   function epicView(): EpicView | undefined {
     const e = epics.list.find((e) => e.id === epic);
     if (!e) return;
@@ -1219,75 +1204,14 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     if (done && target) await settle(target);
     await discard(install.dir);
   }
-  // Folders whose work the dashboard lists and may open: the folders the
-  // person chose (registered projects and recent folders), so opening an
-  // item never makes an unchosen folder a place where goals run. A missing
-  // folder is skipped.
-  function known() {
-    const names = new Map<string, string>();
-    try {
-      for (const p of registry.list()) names.set(p.root, p.name);
-    } catch {}
-    const roots = new Set([...names.keys(), ...folders]);
-    return [...roots]
-      .filter((root) => {
-        try {
-          return statSync(root).isDirectory();
-        } catch {
-          return false;
-        }
-      })
-      .map((root) => ({
-        root,
-        project: names.get(root) || root.split("/").pop() || root,
-      }));
-  }
-  function board() {
-    const roots = known();
-    const { histories, skipped } = scanner.scan(roots);
-    const exists = new Set(roots.map((r) => r.root));
-    const board = classify({
-      histories,
-      skipped,
-      name: (root) =>
-        roots.find((r) => r.root === root)?.project ?? root.split("/").pop()!,
-      lanes: lanes.list.map((l) => ({
-        id: l.id,
-        root: l.root,
-        slot: l.slot,
-        task: l.session.memory.task,
-        goal: l.session.memory.goal,
-        live: !!l.pty || l.session.finishing,
-        attention: l.session.mood === "attention",
-        status: l.session.status,
-      })),
-      drafts: drafts
-        .entries()
-        .filter(([key]) => exists.has(parseDraftKey(key)?.root ?? ""))
-        .map(([key, draft]) => ({ key, draft })),
-    });
-    for (const list of [board.running, board.waiting, board.done])
-      for (const item of list) {
-        if (item.draft) continue;
-        const found = epics.of(item);
-        item.epic = tag(found);
-        if (found?.task.state === "cancelled") item.status = "취소됨";
-      }
-    return board;
-  }
-  // An item the dashboard may open: a known folder and a slot in range.
-  function item(raw: unknown): BoardTarget {
-    const t = (raw ?? {}) as Record<string, unknown>;
-    const slot = Number(t.slot);
-    const entry = known().find((r) => r.root === t.root);
-    if (!entry || !Number.isInteger(slot) || slot < 0 || slot >= MAX_SLOT)
-      throw Error("열 수 없는 작업입니다");
-    return {
-      root: entry.root,
-      slot,
-      task: Number.isInteger(t.task) ? (t.task as number) : undefined,
-    };
-  }
+  const { board, record, item } = dashboardAccess(
+    store,
+    registry,
+    () => folders,
+    drafts,
+    epics,
+    () => lanes.list,
+  );
   // A goal runs only in a folder the person chose: by hand, or as part of an
   // epic's approved scope.
   const chosen = () => folders.includes(current().root) || !!epicOf(current());
@@ -1400,12 +1324,7 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     },
     refresh,
     board,
-    record(raw: unknown) {
-      const t = item(raw);
-      if (t.task === undefined) throw Error("작업 기록을 찾을 수 없습니다");
-      const project = known().find((r) => r.root === t.root)?.project ?? t.root;
-      return scanner.record(t.root, t.slot, t.task, project);
-    },
+    record,
     get dashboard() {
       return dashboard;
     },
@@ -1434,8 +1353,8 @@ export function supervisor(store: string, router: Router, saved?: Transfer) {
     },
     writeEpic(draft: EpicDraft | undefined) {
       touched = Date.now();
-      epicDraft = draft;
       writeJSON(draftFile, draft ?? null, false, { mkdir: true });
+      epicDraft = draft;
     },
     // The exact scope to show for approval, and what approves it.
     reviewEpic(draft: EpicDraft) {

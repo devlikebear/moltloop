@@ -1,13 +1,10 @@
 // Which version of this app a finished goal on its own source leaves behind,
 // and how that version relates to the one in use.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { exec } from "./finish";
 import { readJSONSafe, writeJSON } from "./fs";
-import { historyFile, parseHistory } from "./memory";
-import { MAX_SLOT } from "./dashboard";
-import type { Publication } from "./publish";
-import type { Workspace } from "./finish";
+import { historiesFor } from "./history-index";
 import type { Finish } from "../shared";
 // A new version comes from a commit Moltloop verified, or, without one, from
 // the source folder as it is now.
@@ -123,37 +120,8 @@ export async function clean(root: string) {
 // Preserve completion order across lanes, including tasks before a local merge.
 export function results(store: string, root: string): Origin[] {
   const found: { time: string; origin: Origin }[] = [];
-  for (let slot = 0; slot < MAX_SLOT; slot++) {
-    const path = historyFile(store, root, slot);
-    if (!existsSync(path)) continue;
-    const { rows } = parseHistory(readFileSync(path, "utf8"));
-    const work = new Map<number, string>();
-    const publications = new Map<number, string>();
-    const ends = new Map<number, string>();
-    for (const { task, kind, text, time } of rows) {
-      if (kind === "workspace") work.set(task, text);
-      if (kind === "publication") publications.set(task, text);
-      if (kind === "finished") ends.set(task, time);
-      if (kind === "instruction") ends.delete(task);
-    }
-    for (const [task, time] of ends) {
-      if (!work.has(task)) continue;
-      let origin: Origin = { finish: "local" };
-      try {
-        const { state }: { state: Publication } = JSON.parse(
-          publications.get(task)!,
-        );
-        const { repo }: Workspace = JSON.parse(work.get(task)!);
-        origin = {
-          finish: "pr",
-          commit: state.merge ?? state.head,
-          pr: state.number,
-          repo,
-        };
-      } catch {}
-      found.push({ time, origin });
-    }
-  }
+  for (const { origins } of historiesFor(store, root))
+    for (const entry of origins) found.push(entry);
   return found
     .sort((a, b) => a.time.localeCompare(b.time))
     .map((r) => r.origin);

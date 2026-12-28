@@ -1,5 +1,5 @@
-import { readSelection, selectionLabel, type Models } from "../models";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { selectionLabel } from "../models";
+import { readdirSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { ending, historyFile, parseHistory, type Entry } from "./memory";
 import {
@@ -12,23 +12,19 @@ import {
   type BoardItem,
   type BoardRecord,
   type Draft,
-  type Provider,
 } from "../shared";
 // The home dashboard is built only from data that already exists: each
 // folder/slot's history file (goal, finished and instruction rows), the
 // drafts store and the open lanes. Nothing here stores task status.
 
-// Lanes in one folder take the lowest free slot, so slots stay small; this
-// bounds the probe for histories of further lanes after a restart.
-export const MAX_SLOT = 32;
-export type TaskSummary = {
-  task: number;
-  goal: string;
-  // How it ended, or "" while work remains.
-  ended: string;
-  // Time of its last row.
-  time: string;
-};
+import { historiesFor, type TaskSummary } from "./history-index";
+export {
+  summarize,
+  projectDefaults,
+  lastProvider,
+  type TaskSummary,
+} from "./history-index";
+export { MAX_SLOT } from "./slots";
 export type History = {
   root: string;
   slot: number;
@@ -49,57 +45,6 @@ export type LaneInfo = {
   status: string;
 };
 export type DraftInfo = { key: string; draft: Draft };
-// Tasks that have a goal, oldest first.
-export function summarize(rows: Entry[]): TaskSummary[] {
-  const byTask = new Map<number, Entry[]>();
-  for (const r of rows) {
-    const list = byTask.get(r.task);
-    if (list) list.push(r);
-    else byTask.set(r.task, [r]);
-  }
-  const out: TaskSummary[] = [];
-  for (const [task, list] of byTask) {
-    const goal = list.find((r) => r.kind === "goal");
-    if (!goal) continue;
-    out.push({
-      task,
-      goal: goal.text,
-      ended: ending(list),
-      time: list.at(-1)!.time,
-    });
-  }
-  return out.sort((a, b) => a.task - b.task);
-}
-// What a folder's goals used last, over all of its lanes. A goal recorded
-// before there was a choice ran with Claude Code.
-export function projectDefaults(dir: string, root: string) {
-  let provider: Provider = "claude",
-    time = "";
-  const models: Models = {},
-    times: Partial<Record<Provider, string>> = {};
-  for (let slot = 0; slot < MAX_SLOT; slot++) {
-    const file = historyFile(dir, root, slot);
-    if (!existsSync(file)) continue;
-    for (const row of parseHistory(readFileSync(file, "utf8")).rows) {
-      if (
-        (row.kind === "goal" || row.kind === "provider") &&
-        row.time >= time
-      ) {
-        time = row.time;
-        provider = providerOf(row.kind === "provider" ? row.text : undefined);
-      }
-      if (row.kind !== "model") continue;
-      const entry = readSelection(row.text);
-      if (!entry || row.time < (times[entry.provider] ?? "")) continue;
-      times[entry.provider] = row.time;
-      models[entry.provider] = entry.tuning;
-    }
-  }
-  return { provider, models };
-}
-export function lastProvider(dir: string, root: string) {
-  return projectDefaults(dir, root).provider;
-}
 // Draft keys are scopeKey(root, task, slot): [root, task] or [root, task, slot].
 export function parseDraftKey(key: string) {
   try {
@@ -240,10 +185,6 @@ export function classify({
 // parsed again only when its size or modification time changed, so frequent
 // state refreshes stay cheap.
 export class Scanner {
-  private cache = new Map<
-    string,
-    { stamp: string; current: number; tasks: TaskSummary[]; bad: number }
-  >();
   constructor(private dir: string) {}
   scan(roots: { root: string; project: string }[]) {
     let names: Set<string>;
@@ -254,41 +195,17 @@ export class Scanner {
     }
     const histories: History[] = [];
     let skipped = 0;
-    const seen = new Set<string>();
-    for (const { root, project } of roots)
-      for (let slot = 0; slot < MAX_SLOT; slot++) {
-        const file = historyFile(this.dir, root, slot);
-        if (!names.has(basename(file))) continue;
-        seen.add(file);
-        try {
-          const st = statSync(file);
-          const stamp = st.size + ":" + st.mtimeMs;
-          let entry = this.cache.get(file);
-          if (entry?.stamp !== stamp) {
-            const { rows, bad } = parseHistory(readFileSync(file, "utf8"));
-            entry = {
-              stamp,
-              current: rows.at(-1)?.task ?? 0,
-              tasks: summarize(rows),
-              bad,
-            };
-            this.cache.set(file, entry);
-          }
-          skipped += entry.bad;
-          histories.push({
-            root,
-            slot,
-            project,
-            current: entry.current,
-            tasks: entry.tasks,
-          });
-        } catch {
-          // An unreadable history is skipped; the rest still shows.
-          skipped++;
-        }
+    for (const { root, project } of roots) {
+      for (const { slot, bad, current, tasks } of historiesFor(
+        this.dir,
+        root,
+        (file) => names.has(basename(file)),
+        () => skipped++,
+      )) {
+        skipped += bad;
+        histories.push({ root, project, slot, current, tasks });
       }
-    for (const file of this.cache.keys())
-      if (!seen.has(file)) this.cache.delete(file);
+    }
     return { histories, skipped };
   }
   // One task's record, read fresh, for viewing without restarting it.
