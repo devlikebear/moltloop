@@ -1,6 +1,6 @@
-import { mkdirSync, readdirSync } from "node:fs";
+import { TaskOperations } from "./task-operations";
+import { EpicStore } from "./epic-store";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import type { Choices } from "../models";
 import {
   EPIC_LIMITS,
@@ -9,12 +9,16 @@ import {
   type EpicEntry,
   type EpicSummary,
   type EpicTask,
-  type EpicTaskState,
   type EpicTerms,
 } from "../epic";
 import { brief, decisionPrompt } from "./epic-ask";
-import { plan, runnable, start, type Decision } from "./epic-plan";
-import { readJSONSafe, writeJSON } from "./fs";
+import {
+  plan,
+  runnable,
+  start,
+  type Decision,
+  type Occupied,
+} from "./epic-plan";
 import { retryDelay } from "./goal";
 // Runs epics: carries out checked decisions, follows the tasks' sessions and
 // calls the orchestrator when something happened. It is told of every session
@@ -49,6 +53,7 @@ export interface Port {
     task: EpicTask,
     brief: string,
     trust?: EpicTerms["trust"],
+    signal?: AbortSignal,
   ): Promise<{ slot: number; task: number }>;
   // Reopens the goal's session, ending the one still open.
   resume(
@@ -56,6 +61,7 @@ export interface Port {
     task: EpicTask,
     text: string,
     trust?: EpicTerms["trust"],
+    signal?: AbortSignal,
   ): Promise<void>;
   send(link: Link, text: string): Promise<void>;
   stop(link: Link): Promise<void>;
@@ -81,33 +87,28 @@ export const linkOf = (t: EpicTask): Link | undefined =>
   t.slot === undefined || t.task === undefined
     ? undefined
     : { root: t.root, slot: t.slot, task: t.task };
-const usable = (e: Epic) =>
-  e?.version === 1 &&
-  typeof e.id === "string" &&
-  Array.isArray(e.tasks) &&
-  Array.isArray(e.log) &&
-  Array.isArray(e.events) &&
-  Array.isArray(e.terms?.folders);
 export class Epics {
   list: Epic[];
+  private store: EpicStore;
   // The orchestrator call or integration check of an epic.
   private jobs = new Map<string, AbortController>();
   // Tasks whose session is being opened or spoken to.
-  private opening = new Set<EpicTask>();
+  private opening = new TaskOperations();
+  private ending = new Set<Epic>();
+  private wrapping = new Set<EpicTask>();
   private failures = new Map<string, number>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  // Sessions open one after another: worktrees and slots are picked in turn.
-  private chain: Promise<unknown> = Promise.resolve();
   private poked = false;
   private open = false;
   // taken: the epics of the manager this one replaces, with sessions that
   // still run. Without them the app was started anew: epics wait, paused.
   constructor(
     private port: Port,
-    private dir: string,
+    dir: string,
     taken?: Epic[],
   ) {
-    this.list = taken ?? this.load();
+    this.store = new EpicStore(dir);
+    this.list = taken ?? this.store.load();
     for (const epic of this.list) {
       if (epicOver(epic.state)) continue;
       // Closed before its session was known.
@@ -117,19 +118,9 @@ export class Epics {
         this.log(epic, "app", "pause", "앱을 다시 시작해 멈춘 상태로 복원");
         epic.state = "paused";
         epic.reason = "앱이 다시 시작됐습니다";
-        this.save(epic);
+        this.store.save(epic);
       }
     }
-  }
-  private load() {
-    let names: string[] = [];
-    try {
-      names = readdirSync(this.dir).filter((n) => n.startsWith("epic-"));
-    } catch {}
-    return names
-      .map((n) => readJSONSafe<Epic>(join(this.dir, n), undefined as never))
-      .filter(usable)
-      .sort((a, b) => a.created.localeCompare(b.created));
   }
   // In charge from here on, or again after a failed hand-over.
   connect() {
@@ -140,6 +131,7 @@ export class Epics {
   // sessions afterwards means anything for the epics.
   release(): Epic[] {
     this.open = false;
+    for (const epic of this.list) this.opening.cancel(epic);
     for (const job of this.jobs.values()) job.abort();
     this.jobs.clear();
     for (const t of this.timers.values()) clearTimeout(t);
@@ -151,7 +143,7 @@ export class Epics {
   }
   // Nothing is under way that a new manager would have to do again.
   idle() {
-    return !this.jobs.size && !this.opening.size;
+    return !this.jobs.size && !this.opening.size && !this.ending.size;
   }
   thinking = (id: string) =>
     this.jobs.has(id) && this.get(id).state !== "verifying";
@@ -214,6 +206,7 @@ export class Epics {
   }
   resume(id: string, text: string) {
     const epic = this.get(id);
+    if (this.ending.has(epic)) throw Error("작업 종료 중입니다");
     if (epicOver(epic.state)) throw Error("이미 끝난 에픽입니다");
     if (epic.state !== "paused" && epic.state !== "attention")
       throw Error("이미 진행 중입니다");
@@ -241,6 +234,7 @@ export class Epics {
   // For good: unfinished tasks are given up, their files stay as they are.
   async stop(id: string) {
     const epic = this.get(id);
+    if (this.ending.has(epic)) throw Error("작업 종료 중입니다");
     if (epicOver(epic.state)) throw Error("이미 끝난 에픽입니다");
     epic.state = "stopped";
     epic.reason = "";
@@ -252,24 +246,33 @@ export class Epics {
     await this.end(epic);
     for (const t of left) {
       const link = linkOf(t);
-      if (link) this.port.finish(link, "취소 · 에픽 중단");
+      if (link && !this.wrapping.has(t))
+        this.port.finish(link, "취소 · 에픽 중단");
     }
     this.dismiss(epic);
   }
 
   // Follows what the sessions did, starts what can start, then asks.
   private step(epic: Epic) {
-    if (epicOver(epic.state)) return;
+    if (epicOver(epic.state) || this.ending.has(epic)) return;
+    if (epic.state === "verifying") {
+      if (!this.busy(epic)) this.checkCompletion(epic);
+      return;
+    }
     let changed = false;
     for (const task of epic.tasks)
       if (!this.opening.has(task) && this.observe(epic, task)) changed = true;
     if (epic.state === "running") {
-      for (const task of runnable(epic, this.occupied(epic))) {
-        void this.launch(epic, task);
+      const occupied = this.occupied(epic);
+      for (const task of runnable(epic, occupied)) {
+        if (this.opening.has(task)) continue;
+        this.launch(epic, task);
         changed = true;
       }
       if (!this.busy(epic)) {
         if (!epic.events.length && this.stuck(epic)) {
+          // A different epic owns the folder. Its next change wakes us.
+          if (occupied.length && runnable(epic).length) return;
           epic.events.push(
             "Nothing is running and no waiting task can start. Decide how the epic goes on, or declare it complete.",
           );
@@ -277,20 +280,66 @@ export class Epics {
         }
         if (epic.events.length) void this.call(epic);
       }
-    } else if (epic.state === "verifying" && !this.jobs.has(epic.id))
-      void this.verify(epic);
+    }
     if (changed) this.commit(epic);
   }
   private busy(epic: Epic) {
-    return this.jobs.has(epic.id) || this.timers.has(epic.id);
+    return (
+      this.jobs.has(epic.id) ||
+      this.timers.has(epic.id) ||
+      this.opening.busy(epic)
+    );
   }
   private stuck(epic: Epic) {
     return !epic.tasks.some((t) => t.state === "running");
   }
-  private occupied(epic: Epic) {
-    return this.list
-      .filter((e) => e !== epic && !epicOver(e.state))
-      .flatMap((e) => e.tasks.filter((t) => t.state === "running"));
+  private occupied(epic: Epic): Occupied[] {
+    const held: Occupied[] = [];
+    // Stop leaves in-progress merges alone. Keep the root reserved until
+    // the session signals completion, even though the epic itself is over.
+    for (const task of this.wrapping) {
+      const link = linkOf(task);
+      if (link && this.port.worker(link)?.finishing)
+        held.push({ root: task.root, finish: "off" });
+      else this.wrapping.delete(task);
+    }
+    for (const other of this.list) {
+      if (other === epic) {
+        // Until the PTY exits, a completed/cancelled task can still write.
+        for (const task of other.tasks)
+          if (task.state !== "running" && this.opening.has(task))
+            held.push(task);
+        continue;
+      }
+      if (other.state === "verifying" && this.jobs.has(other.id)) {
+        for (const { root } of other.terms.folders)
+          held.push({ root, finish: "off" });
+        continue;
+      }
+      if (epicOver(other.state) && !this.ending.has(other)) continue;
+      for (const task of other.tasks) {
+        const link = linkOf(task);
+        if (
+          this.opening.has(task) ||
+          (other.state !== "paused" && task.state === "running") ||
+          (link && this.port.worker(link)?.live)
+        )
+          held.push(task);
+      }
+    }
+    return held;
+  }
+  private retire(epic: Epic, task: EpicTask, link: Link, reason?: string) {
+    this.opening.run(
+      task,
+      async (signal) => {
+        await this.port.stop(link);
+        if (this.port.worker(link)?.live) throw Error("세션 종료 확인 필요");
+        if (reason && !signal.aborted) this.port.finish(link, reason);
+      },
+      (e) => this.attention(epic, "세션 종료 실패 · " + message(e)),
+      () => this.commit(epic),
+    );
   }
   // What a task's session came to, as far as it is not known yet.
   private observe(epic: Epic, task: EpicTask) {
@@ -306,7 +355,7 @@ export class Epics {
         "Task " + task.id + " is done. Its report: " + task.summary,
       );
       this.log(epic, "app", "done", w.finished, "", task.id);
-      void this.port.stop(link).catch(() => {});
+      if (w.live) this.retire(epic, task, link);
       return true;
     }
     if (epic.state === "paused") return false;
@@ -358,48 +407,40 @@ export class Epics {
     this.commit(epic);
     this.port.notify(epic, reason);
   }
-  private queue<T>(work: () => Promise<T>) {
-    const next = this.chain.then(work);
-    this.chain = next.catch(() => {});
-    return next;
-  }
-  // Opens a task's session, or takes it up again with what it is to be told.
-  private async launch(epic: Epic, task: EpicTask) {
+  private launch(epic: Epic, task: EpicTask) {
     task.state = "running";
     task.note = "";
-    this.opening.add(task);
-    const { text } = task;
-    task.text = "";
-    try {
-      await this.queue(async () => {
-        if (task.state !== "running") return;
-        const link = linkOf(task);
-        const w = link && this.port.worker(link);
-        if (!link)
+    this.opening.run(
+      task,
+      async (signal) => {
+        if (
+          !this.active ||
+          task.state !== "running" ||
+          epic.state !== "running"
+        )
+          return;
+        const link = linkOf(task),
+          { text } = task;
+        if (!link) {
           Object.assign(
             task,
             await this.port.start(
               task,
               [brief(epic, task), text].filter(Boolean).join("\n"),
               epic.terms.trust,
+              signal,
             ),
           );
-        // An instruction goes to the open session; a retry has closed it.
-        else if (w?.live && text) await this.port.send(link, text);
-        else await this.port.resume(link, task, text, epic.terms.trust);
-      });
-    } catch (e) {
-      if (task.state === "running") this.failed(epic, task, message(e));
-    } finally {
-      this.opening.delete(task);
-    }
-    const link = linkOf(task);
-    // Paused, cancelled or stopped meanwhile.
-    const state = task.state as EpicTaskState;
-    if (link && (state === "cancelled" || epic.state === "paused"))
-      await this.port.stop(link).catch(() => {});
-    else if (link && state === "running") this.watch(epic, task, link);
-    this.commit(epic);
+        } else if (this.port.worker(link)?.live && text)
+          await this.port.send(link, text);
+        else await this.port.resume(link, task, text, epic.terms.trust, signal);
+        task.text = "";
+        const opened = linkOf(task);
+        if (opened && !signal.aborted) this.watch(epic, task, opened);
+      },
+      (e) => this.failed(epic, task, message(e)),
+      () => this.commit(epic),
+    );
   }
   // Told once: a trust question at the start gives no other sign.
   private watch(epic: Epic, task: EpicTask, link: Link) {
@@ -513,23 +554,27 @@ export class Epics {
             .filter(Boolean)
             .join("\n"));
         if (link)
-          void this.queue(() => this.port.send(link, d.text)).catch((e) => {
-            epic.events.push(
-              "The instruction for " +
-                task!.id +
-                " was not delivered: " +
+          this.opening.run(
+            task!,
+            () => this.port.send(link, d.text),
+            (e) => {
+              epic.events.push(
+                "The instruction for " +
+                  task!.id +
+                  " was not delivered: " +
+                  message(e),
+              );
+              this.log(
+                epic,
+                "app",
+                "error",
+                "지시 전달 실패",
                 message(e),
-            );
-            this.log(
-              epic,
-              "app",
-              "error",
-              "지시 전달 실패",
-              message(e),
-              d.task,
-            );
-            this.commit(epic);
-          });
+                d.task,
+              );
+            },
+            () => this.commit(epic),
+          );
         return;
       case "retry":
         note(d.text || "재시도");
@@ -537,23 +582,22 @@ export class Epics {
         task!.text = d.text;
         if (d.run) Object.assign(task!, d.run);
         // A new session: the old one is where it got stuck.
-        this.opening.add(task!);
         task!.state = "waiting";
-        void (link ? this.port.stop(link) : Promise.resolve())
-          .catch(() => {})
-          .then(() => {
-            this.opening.delete(task!);
-            this.poke();
-          });
+        if (link)
+          this.opening.run(
+            task!,
+            () => this.port.stop(link),
+            (e) => {
+              task!.state = "failed";
+              this.attention(epic, "재시도 전 세션 종료 실패 · " + message(e));
+            },
+            () => this.commit(epic),
+          );
         return;
       case "cancel":
         note("작업 취소");
         task!.state = "cancelled";
-        if (link)
-          void this.port
-            .stop(link)
-            .catch(() => {})
-            .then(() => this.port.finish(link, "취소 · 에픽 결정"));
+        if (link) this.retire(epic, task!, link, "취소 · 에픽 결정");
         return;
       case "ask":
         note(d.text);
@@ -563,9 +607,65 @@ export class Epics {
         epic.state = "verifying";
     }
   }
+  // A finishing session can still change the checked-out files. Its next
+  // refresh wakes us, including when the merge failed.
+  private checkCompletion(epic: Epic) {
+    for (const task of epic.tasks) {
+      const link = linkOf(task);
+      const worker = link && this.port.worker(link);
+      if (worker?.finishing) return;
+      if (
+        task.state === "running" &&
+        worker &&
+        !worker.live &&
+        !worker.finished &&
+        worker.halted
+      ) {
+        task.state = "failed";
+        task.note = worker.halted;
+        return this.attention(epic, worker.halted);
+      }
+    }
+    // Never wait for another epic while still holding our own workers.
+    const needsStop = epic.tasks.some((t) => {
+      const link = linkOf(t);
+      return t.state === "running" || !!(link && this.port.worker(link)?.live);
+    });
+    if (!needsStop && this.verificationBlocked(epic)) return;
+    void this.verify(epic);
+  }
+  private verificationBlocked(epic: Epic) {
+    const occupied = this.occupied(epic);
+    return epic.terms.folders.some((f) =>
+      occupied.some((t) => t.root === f.root),
+    );
+  }
   private async verify(epic: Epic) {
     const job = new AbortController();
     this.jobs.set(epic.id, job);
+    try {
+      await this.stopWorkers(epic);
+    } catch (e) {
+      if (this.jobs.get(epic.id) !== job) return;
+      this.jobs.delete(epic.id);
+      return this.attention(epic, "검증 전 종료 실패 · " + message(e));
+    }
+    if (this.jobs.get(epic.id) !== job) return;
+    for (const t of epic.tasks) {
+      if (t.state !== "running") continue;
+      const link = linkOf(t);
+      const worker = link && this.port.worker(link);
+      if (worker?.finished) {
+        t.state = "done";
+        t.summary = worker.result || worker.finished;
+        t.note = worker.finished;
+      } else t.state = "failed";
+    }
+    if (this.verificationBlocked(epic)) {
+      this.jobs.delete(epic.id);
+      this.commit(epic);
+      return;
+    }
     const result = await this.port
       .verify(epic, job.signal)
       .catch((e) => ({ ok: false, text: message(e) }));
@@ -587,7 +687,7 @@ export class Epics {
       );
       return this.commit(epic);
     }
-    // Over before the sessions end, so that their end means nothing.
+    // All writers have stopped before the final check.
     epic.state = "done";
     epic.reason = "";
     const left = epic.tasks.filter(
@@ -600,7 +700,6 @@ export class Epics {
         : "시작하지 않고 에픽 완료로 종료";
     }
     this.cancel(epic);
-    await this.end(epic);
     for (const t of left) {
       const link = linkOf(t);
       if (link) this.port.finish(link, "완료 · 에픽 완료로 종료");
@@ -615,16 +714,40 @@ export class Epics {
   }
   // Ends the epic's sessions. A wrap-up that already began is let finish.
   private async end(epic: Epic) {
-    await Promise.all(
+    this.ending.add(epic);
+    try {
+      await this.opening.drain(epic);
+      await this.stopWorkers(epic, true);
+    } catch (e) {
+      this.attention(epic, "세션 종료 실패 · " + message(e));
+      throw e;
+    } finally {
+      this.ending.delete(epic);
+      this.port.changed();
+    }
+  }
+  private async stopWorkers(epic: Epic, allowFinishing = false) {
+    const results = await Promise.allSettled(
       epic.tasks.map(async (t) => {
         const link = linkOf(t);
         const w = link && this.port.worker(link);
-        if (link && w?.live && !w.finishing)
-          await this.port.stop(link).catch(() => {});
+        if (!link || !w?.live) return;
+        if (w.finishing) {
+          if (allowFinishing) {
+            if (epic.state === "stopped") this.wrapping.add(t);
+            return;
+          }
+          throw Error("작업 마무리 중입니다");
+        }
+        await this.port.stop(link);
+        if (this.port.worker(link)?.live) throw Error("세션 종료 확인 필요");
       }),
     );
+    const failure = results.find((r) => r.status === "rejected");
+    if (failure) throw failure.reason;
   }
   private cancel(epic: Epic) {
+    this.opening.cancel(epic);
     this.jobs.get(epic.id)?.abort();
     this.jobs.delete(epic.id);
     for (const [key, timer] of this.timers)
@@ -653,15 +776,10 @@ export class Epics {
     epic.log.splice(0, epic.log.length - LOG);
     return entry;
   }
-  private save(epic: Epic) {
-    epic.changed = new Date().toISOString();
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    writeJSON(join(this.dir, "epic-" + epic.id + ".json"), epic);
-  }
   private commit(epic: Epic) {
     // A replaced manager no longer owns the file.
     if (!this.active) return;
-    this.save(epic);
+    this.store.save(epic);
     this.port.changed();
     this.poke();
   }

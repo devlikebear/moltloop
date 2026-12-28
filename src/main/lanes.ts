@@ -1,3 +1,4 @@
+import { MAX_SLOT, rememberSlot } from "./slots";
 import { canSwitch } from "../shared";
 // Parallel sessions: one lane per goal, each with its own Claude Code PTY.
 // Lanes keep running in the background while another lane is selected.
@@ -7,10 +8,13 @@ type Base = {
   root: string;
   slot: number;
   pty?: unknown;
+  session?: { preparing: boolean };
   waiting: boolean;
   running: boolean;
   sending: boolean;
 };
+const engaged = (lane: Base) =>
+  !!lane.pty || lane.running || !!lane.session?.preparing;
 export class Lanes<T extends Base> {
   list: (T & { id: number })[] = [];
   current: T & { id: number };
@@ -25,10 +29,12 @@ export class Lanes<T extends Base> {
   ) {
     if (prior) {
       // Managers before slots kept one lane per folder: the free slot is 0.
-      for (const { root, id, slot } of prior.list)
+      for (const { root, id, slot } of prior.list) {
+        if (slot !== undefined) rememberSlot(root, slot);
         this.list.push(
           Object.assign(make(root, slot ?? this.free(root)), { id }),
         );
+      }
       this.seq = Math.max(...this.list.map((l) => l.id));
       this.current = this.select(prior.current);
     } else this.current = this.add(root);
@@ -42,6 +48,10 @@ export class Lanes<T extends Base> {
     );
     let slot = 0;
     while (used.has(slot)) slot++;
+    if (slot >= MAX_SLOT)
+      throw Error(
+        "이 폴더의 작업 창이 가득 찼습니다. 사용하지 않는 창을 닫으세요",
+      );
     return slot;
   }
   private add(root: string) {
@@ -76,7 +86,7 @@ export class Lanes<T extends Base> {
     const found = this.list.find((l) => l.root === root && l.slot === slot);
     if (found) return (this.current = found);
     const lane = Object.assign(this.make(root, slot), { id: ++this.seq });
-    if (this.current.pty || this.current.running) this.list.push(lane);
+    if (engaged(this.current)) this.list.push(lane);
     else this.list[this.list.indexOf(this.current)] = lane;
     return (this.current = lane);
   }
@@ -89,8 +99,7 @@ export class Lanes<T extends Base> {
   close(id: number) {
     const lane = this.list.find((l) => l.id === id);
     if (!lane) throw Error("없는 작업 창입니다");
-    if (lane.pty || lane.running)
-      throw Error("실행 중인 작업은 먼저 종료하세요");
+    if (engaged(lane)) throw Error("실행 중인 작업은 먼저 종료하세요");
     if (this.list.length === 1)
       throw Error("마지막 작업 창은 닫을 수 없습니다");
     this.list = this.list.filter((l) => l !== lane);
@@ -98,7 +107,7 @@ export class Lanes<T extends Base> {
   }
   // Replace the selected idle lane with a lane for another folder.
   move(root: string) {
-    if (this.current.pty || this.current.running)
+    if (engaged(this.current))
       throw Error("실행 중에는 폴더를 바꿀 수 없습니다");
     if (this.current.root === root) return this.current;
     const index = this.list.indexOf(this.current);
@@ -110,9 +119,9 @@ export class Lanes<T extends Base> {
     return lane;
   }
   busy() {
-    return this.list.filter((l) => l.pty || l.running);
+    return this.list.filter(engaged);
   }
   safe() {
-    return this.list.every((l) => canSwitch(l));
+    return this.list.every((l) => !l.session?.preparing && canSwitch(l));
   }
 }
